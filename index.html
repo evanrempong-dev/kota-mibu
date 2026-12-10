@@ -33,7 +33,6 @@ function label(txt,x,y,z,s,bg){const cv=document.createElement('canvas');cv.widt
  const sp=new THREE.Sprite(new THREE.SpriteMaterial({map:new THREE.CanvasTexture(cv),transparent:true}));
  sp.position.set(x,y,z);sp.scale.set(s,s*140/640,1);scene.add(sp);return sp;}
 box(56,2,56,0x7cb342,0,-1,0);box(58,1.2,58,0x558b2f,0,-2.1,0);
- box(17,.5,17,0xbcaaa4,px,.25,pz);box(15.6,.56,15.6,0xa1887f,px,.28,pz);label(txt,px,4.6,pz,13);}
 const trees=[];
 const clouds=[];
 for(let i=0;i<6;i++){const g=new THREE.Group();const cm=new THREE.MeshStandardMaterial({color:0xffffff,roughness:1});

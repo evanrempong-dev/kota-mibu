@@ -33,18 +33,8 @@ function label(txt,x,y,z,s,bg){const cv=document.createElement('canvas');cv.widt
  const sp=new THREE.Sprite(new THREE.SpriteMaterial({map:new THREE.CanvasTexture(cv),transparent:true}));
  sp.position.set(x,y,z);sp.scale.set(s,s*140/640,1);scene.add(sp);return sp;}
 box(56,2,56,0x7cb342,0,-1,0);box(58,1.2,58,0x558b2f,0,-2.1,0);
-box(56,.16,7,0x455a64,0,.08,0);box(7,.16,56,0x455a64,0,.09,0);
-for(let i=-24;i<=24;i+=6){box(3,.2,.5,0xffffff,i,.12,0);box(.5,.2,3,0xffffff,0,.13,i);}
-for(const [px,pz,txt] of [[-14,-14,'LAHAN KOSONG'],[14,-14,'PASAR'],[-14,14,'MASJID'],[14,14,'RUMAH WARGA']]){
  box(17,.5,17,0xbcaaa4,px,.25,pz);box(15.6,.56,15.6,0xa1887f,px,.28,pz);label(txt,px,4.6,pz,13);}
 const trees=[];
-for(let i=0;i<14;i++){const a=i/14*Math.PI*2,r=25+((i*7)%4);const g=new THREE.Group();
- g.position.set(Math.cos(a)*r,0,Math.sin(a)*r);scene.add(g);
- cyl(.32,.42,2.6,0x6d4c41,0,1.3,0,g);sph(2.1,0x2e7d32,0,4.1,0,g);sph(1.5,0x43a047,-1.2,3.2,.5,g);sph(1.5,0x388e3c,1.2,3.3,-.4,g);trees.push(g);}
-for(const [lx,lz] of [[-6,-6],[6,-6],[-6,6],[6,6]]){cyl(.16,.16,5,0x37474f,lx,2.5,lz);sph(.55,0xfff59d,lx,5.3,lz);}
-const sign=new THREE.Group();sign.position.set(-8.5,0,7.5);sign.rotation.y=.5;scene.add(sign);
-box(.5,7,.5,0x6d4c41,-3,3.5,0,sign);box(.5,7,.5,0x6d4c41,3,3.5,0,sign);box(9.5,4.2,.5,0xfff8e1,0,7.6,0,sign);
-label('???',-8.5,8.2,8.6,7,'rgba(109,76,65,.9)');
 const clouds=[];
 for(let i=0;i<6;i++){const g=new THREE.Group();const cm=new THREE.MeshStandardMaterial({color:0xffffff,roughness:1});
  for(const [ox,oy,oz,r] of [[0,0,0,2.6],[2.4,-.4,.4,1.9],[-2.4,-.5,-.3,1.8]]){

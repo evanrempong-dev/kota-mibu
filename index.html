@@ -1,0 +1,101 @@
+<!doctype html><html lang="id"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Kota Belum Bernama — Dibangun dari Komen Kalian</title>
+<meta property="og:title" content="Kota Belum Bernama">
+<meta property="og:description" content="Kota ini masih kosong. Komen nama yang cocok dan bangunan pertama yang harus dibangun!">
+<style>html,body{margin:0;height:100%;overflow:hidden;font-family:Arial,sans-serif;background:#87ceeb}
+#ui{position:fixed;inset:0;pointer-events:none;z-index:5}
+#title{position:absolute;top:18px;left:0;right:0;text-align:center;color:#fff;font-weight:900;font-size:clamp(26px,6vw,44px);text-shadow:3px 3px 0 rgba(0,0,0,.45)}
+#sub{position:absolute;top:74px;left:12px;right:12px;text-align:center;color:#fff;font-weight:700;font-size:clamp(14px,3.6vw,20px);text-shadow:2px 2px 0 rgba(0,0,0,.45)}
+#hint{position:absolute;bottom:22px;left:50%;transform:translateX(-50%);background:rgba(20,20,20,.68);color:#fff;padding:10px 18px;border-radius:999px;font-weight:700;font-size:14px;white-space:nowrap}
+canvas{display:block;touch-action:none}</style></head><body>
+<div id="ui"><div id="title">🏙️ KOTA BELUM BERNAMA</div>
+<div id="sub">Kota ini masih kosong dan sepi.<br>Komen nama yang cocok + bangunan pertama yang harus dibangun!</div>
+<div id="hint">🤏 Cubit buat zoom • Geser buat keliling kota</div></div>
+<script src="https://unpkg.com/three@0.160.0/build/three.min.js"></script>
+<script>
+const renderer=new THREE.WebGLRenderer({antialias:true});
+renderer.setSize(innerWidth,innerHeight);renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;
+document.body.appendChild(renderer.domElement);
+const scene=new THREE.Scene();scene.background=new THREE.Color(0x87ceeb);scene.fog=new THREE.Fog(0x87ceeb,70,160);
+const camera=new THREE.PerspectiveCamera(42,innerWidth/innerHeight,.1,300);
+scene.add(new THREE.HemisphereLight(0xffffff,0x8bc34a,.95));
+const sun=new THREE.DirectionalLight(0xfff2cc,2.2);sun.position.set(25,38,18);sun.castShadow=true;
+sun.shadow.mapSize.set(2048,2048);sun.shadow.camera.left=-35;sun.shadow.camera.right=35;sun.shadow.camera.top=35;sun.shadow.camera.bottom=-35;scene.add(sun);
+function mat(c){return new THREE.MeshStandardMaterial({color:c,roughness:.85});}
+function box(w,h,d,c,x,y,z,p){const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),mat(c));m.position.set(x,y,z);m.castShadow=true;m.receiveShadow=true;(p||scene).add(m);return m;}
+function cyl(a,b,h,c,x,y,z,p){const m=new THREE.Mesh(new THREE.CylinderGeometry(a,b,h,18),mat(c));m.position.set(x,y,z);m.castShadow=true;(p||scene).add(m);return m;}
+function sph(r,c,x,y,z,p){const m=new THREE.Mesh(new THREE.SphereGeometry(r,22,18),mat(c));m.position.set(x,y,z);m.castShadow=true;(p||scene).add(m);return m;}
+function label(txt,x,y,z,s,bg){const cv=document.createElement('canvas');cv.width=640;cv.height=140;const g=cv.getContext('2d');
+ g.fillStyle=bg||'rgba(20,20,20,.78)';g.beginPath();g.roundRect(8,8,624,124,34);g.fill();
+ g.fillStyle='#fff';g.font='900 58px Arial';g.textAlign='center';g.textBaseline='middle';g.fillText(txt,320,74);
+ const sp=new THREE.Sprite(new THREE.SpriteMaterial({map:new THREE.CanvasTexture(cv),transparent:true}));
+ sp.position.set(x,y,z);sp.scale.set(s,s*140/640,1);scene.add(sp);return sp;}
+box(56,2,56,0x7cb342,0,-1,0);box(58,1.2,58,0x558b2f,0,-2.1,0);
+box(56,.16,7,0x455a64,0,.08,0);box(7,.16,56,0x455a64,0,.09,0);
+for(let i=-24;i<=24;i+=6){box(3,.2,.5,0xffffff,i,.12,0);box(.5,.2,3,0xffffff,0,.13,i);}
+for(const [px,pz,txt] of [[-14,-14,'LAHAN KOSONG'],[14,-14,'PASAR'],[-14,14,'MASJID'],[14,14,'RUMAH WARGA']]){
+ box(17,.5,17,0xbcaaa4,px,.25,pz);box(15.6,.56,15.6,0xa1887f,px,.28,pz);label(txt,px,4.6,pz,13);}
+const trees=[];
+for(let i=0;i<14;i++){const a=i/14*Math.PI*2,r=25+((i*7)%4);const g=new THREE.Group();
+ g.position.set(Math.cos(a)*r,0,Math.sin(a)*r);scene.add(g);
+ cyl(.32,.42,2.6,0x6d4c41,0,1.3,0,g);sph(2.1,0x2e7d32,0,4.1,0,g);sph(1.5,0x43a047,-1.2,3.2,.5,g);sph(1.5,0x388e3c,1.2,3.3,-.4,g);trees.push(g);}
+for(const [lx,lz] of [[-6,-6],[6,-6],[-6,6],[6,6]]){cyl(.16,.16,5,0x37474f,lx,2.5,lz);sph(.55,0xfff59d,lx,5.3,lz);}
+const sign=new THREE.Group();sign.position.set(-8.5,0,7.5);sign.rotation.y=.5;scene.add(sign);
+box(.5,7,.5,0x6d4c41,-3,3.5,0,sign);box(.5,7,.5,0x6d4c41,3,3.5,0,sign);box(9.5,4.2,.5,0xfff8e1,0,7.6,0,sign);
+label('???',-8.5,8.2,8.6,7,'rgba(109,76,65,.9)');
+const clouds=[];
+for(let i=0;i<6;i++){const g=new THREE.Group();const cm=new THREE.MeshStandardMaterial({color:0xffffff,roughness:1});
+ for(const [ox,oy,oz,r] of [[0,0,0,2.6],[2.4,-.4,.4,1.9],[-2.4,-.5,-.3,1.8]]){
+  const m=new THREE.Mesh(new THREE.SphereGeometry(r,18,14),cm);m.position.set(ox,oy,oz);m.scale.y=.55;g.add(m);}
+ g.position.set(-40+i*15,24+(i%3)*4,-30+(i%2)*22);scene.add(g);clouds.push(g);}
+// host
+const host=new THREE.Group();host.position.set(2.5,0,9);scene.add(host);const skin=0xf2c79b;
+cyl(.62,.72,2.5,0x37474f,-.75,1.25,0,host);cyl(.62,.72,2.5,0x37474f,.75,1.25,0,host);
+box(1.5,.65,2.3,0xffffff,-.78,.33,.35,host);box(1.5,.65,2.3,0xffffff,.78,.33,.35,host);
+const torso=cyl(1.85,2.15,3.6,0x1976d2,0,4.3,0,host);torso.scale.z=.78;
+cyl(2.02,2.08,.8,0xffd54f,0,3.15,0,host).scale.z=.78;
+const armL=new THREE.Group();armL.position.set(-2,5.7,0);host.add(armL);
+cyl(.55,.5,3,0x1976d2,0,-1.2,0,armL);sph(.62,skin,0,-2.9,0,armL);
+const armR=new THREE.Group();armR.position.set(2,5.7,0);host.add(armR);
+cyl(.55,.5,3,0x1976d2,0,-1.2,0,armR);sph(.62,skin,0,-2.9,0,armR);
+const headG=new THREE.Group();headG.position.set(0,7.6,0);host.add(headG);
+sph(2.05,skin,0,0,0,headG);const hair=sph(2.12,0x263238,0,.55,-.25,headG);hair.scale.set(1,.72,1);
+for(const gx of[-.82,.82]){const ring=new THREE.Mesh(new THREE.TorusGeometry(.62,.09,10,28),mat(0x111111));
+ ring.position.set(gx,.05,1.92);headG.add(ring);sph(.17,0x111111,gx,.05,2.02,headG);}
+box(.55,.14,.14,0x111111,0,.12,1.98,headG);
+const mouth=sph(.42,0x7b1f1f,0,-.95,1.88,headG);mouth.scale.set(1,.7,.4);
+sph(.34,0xffab91,-1.35,-.62,1.62,headG);sph(.34,0xffab91,1.35,-.62,1.62,headG);
+box(2.2,3,.22,0x263238,-3.4,3.1,1.1,host).rotation.z=.2;
+// camera control: drag pan/orbit + pinch/wheel zoom
+let ang=.32,dist=30,hgt=16,drag=null,pinch=0;
+const el=renderer.domElement;
+el.addEventListener('wheel',e=>{e.preventDefault();dist=Math.max(16,Math.min(55,dist+(e.deltaY>0?3:-3)));},{passive:false});
+el.addEventListener('touchstart',e=>{if(e.touches.length===2)pinch=Math.hypot(e.touches[0].clientX-e.touches[1].clientX,e.touches[0].clientY-e.touches[1].clientY);
+ else drag={x:e.touches[0].clientX,y:e.touches[0].clientY,ang:ang};},{passive:true});
+el.addEventListener('touchmove',e=>{e.preventDefault();
+ if(e.touches.length===2&&pinch){const d=Math.hypot(e.touches[0].clientX-e.touches[1].clientX,e.touches[0].clientY-e.touches[1].clientY);
+  dist=Math.max(16,Math.min(55,dist*pinch/d));pinch=d;}
+ else if(drag)ang=drag.ang+(e.touches[0].clientX-drag.x)*.008;},{passive:false});
+el.addEventListener('touchend',()=>{drag=null;pinch=0;});
+el.addEventListener('mousedown',e=>drag={x:e.clientX,ang:ang});
+addEventListener('mousemove',e=>{if(drag)ang=drag.ang+(e.clientX-drag.x)*.008;});
+addEventListener('mouseup',()=>drag=null);
+addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight);});
+const clock=new THREE.Clock();
+function animate(){requestAnimationFrame(animate);const t=clock.getElapsedTime();
+ camera.position.set(2.5+Math.sin(ang)*dist,hgt,9+Math.cos(ang)*dist);camera.lookAt(2.5,5.2,9);
+ const talk=Math.sin(t*9)*.5+Math.sin(t*13.7)*.5;
+ host.position.y=Math.abs(Math.sin(t*3.4))*.22;
+ host.rotation.y=ang+Math.sin(t*.8)*.12;host.rotation.z=Math.sin(t*1.7)*.045;
+ armR.rotation.z=2.7+Math.sin(t*7.5)*.55;armR.rotation.x=Math.sin(t*7.5)*.25;
+ armL.rotation.z=.55+talk*.3;armL.rotation.x=-.55+Math.sin(t*4.1+1.3)*.35;
+ headG.rotation.z=Math.sin(t*2.6)*.09;headG.rotation.x=.06+Math.sin(t*4.8)*.075;
+ headG.rotation.y=Math.sin(t*1.1)*.14;
+ mouth.scale.y=.35+Math.abs(talk)*.95;
+ trees.forEach((g,i)=>g.rotation.z=Math.sin(t*1.8+i)*.035);
+ clouds.forEach((g,i)=>g.position.x=-48+((i*16+t*(1.1+i*.16))%96));
+ renderer.render(scene,camera);}
+animate();
+</script></body></html>

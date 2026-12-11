@@ -2206,4 +2206,1284 @@ G.earth={latLon,fmtCoord,haversineKm,DESTINATIONS,earthPanel,drawEarthMap,
  get coord(){return latLon(P.pos.x,P.pos.z);}};
 })();
 </script>
+<style>
+/* ===== Mode Kavling ===== */
+#kavlingBar{position:absolute;left:8px;right:8px;bottom:calc(10px + env(safe-area-inset-bottom));z-index:15;
+ pointer-events:auto;background:rgba(255,253,245,.97);color:#263238;border-radius:20px;padding:12px 14px;
+ box-shadow:0 8px 30px #0007;display:none;max-height:46dvh;overflow:auto}
+#kavlingBar h3{margin:0 0 4px;font-size:18px}
+#kavlingBar p{margin:3px 0;font-size:13.5px;line-height:1.45}
+#kavlingBar .krow{display:flex;gap:8px;flex-wrap:wrap;margin-top:9px}
+#kavlingBar button{border:0;border-radius:13px;padding:11px 13px;font-weight:900;font-size:14px;cursor:pointer;
+ background:#43a047;color:#fff;box-shadow:0 3px 0 #0003}
+#kavlingBar button:active{transform:translateY(2px);box-shadow:none}
+#kavlingBar button.alt{background:#fb8c00}#kavlingBar button.blue{background:#1e88e5}
+#kavlingBar button.grey{background:#78909c}#kavlingBar button.red{background:#e53935}
+#kavlingBar button:disabled{background:#bdbdbd;cursor:default}
+#kavlingBar .kstat{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}
+#kavlingBar .kstat span{background:#f1f8e9;border-radius:999px;padding:5px 11px;font-weight:800;font-size:12.5px}
+#kavlingBar .sw{width:32px;height:32px}
+@media(max-width:560px){#kavlingBar{max-height:52dvh}#kavlingBar button{padding:10px 11px;font-size:13px}}
+</style>
+<script>
+'use strict';
+/* ===== Mode Kavling Kota Mibu =====
+   Tanah bumi 1:1 itu luas: pemain mengkavling petak tanah dan
+   membangun HANYA di mode kavling. Di luar mode ini tidak bisa
+   klaim/membangun di tanah bebas; lahan rumah lama menjadi
+   "Kavling Awal" dan tahap bangunnya juga hanya lewat mode ini.
+   Semua bangunan bisa dimasuki: rumah & kedai & gudang kavling
+   punya interior; sumur/kebun/pagar punya interaksi. */
+(function(){
+const G=window.__game; if(!G||!window.THREE)return;
+const scene=G.scene,camera=G.camera,S=G.S,P=G.P;
+const $=id=>document.getElementById(id);
+const esc=s=>String(s||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function save(){try{localStorage.setItem('kotaMibuSaveV1',JSON.stringify(S));}catch(e){}}
+function toast(t,ms){const el=$('toast');if(!el)return;el.textContent=t;el.style.display='block';
+ clearTimeout(el._t);el._t=setTimeout(()=>el.style.display='none',ms||3200);}
+function refreshHUD(){
+ const m=$('hudMoney');if(m)m.textContent='🪙 '+S.money+' Koin Mibu';
+ const mt=$('hudMat');if(mt)mt.textContent='🪵'+S.wood+' 🪨'+S.stone;
+ const eb=$('energyBar');if(eb)eb.style.width=Math.round(S.energy)+'%';}
+const matCache={};
+function mat(c){if(!matCache[c])matCache[c]=new THREE.MeshLambertMaterial({color:c});return matCache[c];}
+function box(w,h,d,c,x,y,z,p){const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),
+ typeof c==='number'?mat(c):c);m.position.set(x,y,z);m.castShadow=true;m.receiveShadow=true;
+ (p||scene).add(m);return m;}
+function cyl(a,b,h,c,x,y,z,p,seg){const m=new THREE.Mesh(new THREE.CylinderGeometry(a,b,h,seg||14),
+ typeof c==='number'?mat(c):c);m.position.set(x,y,z);m.castShadow=true;(p||scene).add(m);return m;}
+function sph(r,c,x,y,z,p){const m=new THREE.Mesh(new THREE.SphereGeometry(r,16,12),
+ typeof c==='number'?mat(c):c);m.position.set(x,y,z);m.castShadow=true;(p||scene).add(m);return m;}
+function signBoard(txt,bg,w){
+ const cv=document.createElement('canvas');cv.width=640;cv.height=150;const g=cv.getContext('2d');
+ g.fillStyle=bg;g.beginPath();if(g.roundRect)g.roundRect(4,4,632,142,30);else g.rect(4,4,632,142);g.fill();
+ g.lineWidth=10;g.strokeStyle='#fff8e1';g.stroke();
+ g.fillStyle='#fff';g.font='900 54px Arial';g.textAlign='center';g.textBaseline='middle';
+ let t=txt;while(g.measureText(t).width>570&&t.length>4)t=t.slice(0,-1);
+ g.fillText(t,320,80);
+ const wood=mat(0x8a5a33);
+ const m=new THREE.Mesh(new THREE.BoxGeometry(w,w*150/640,.28),
+  [wood,wood,wood,wood,new THREE.MeshLambertMaterial({map:new THREE.CanvasTexture(cv)}),wood]);
+ m.castShadow=true;return m;}
+
+/* ---------- data kavling ---------- */
+const CELL=12, CLAIM_COST=50, CLAIM_ADJ_COST=40;
+if(!S.kavling||typeof S.kavling!=='object')S.kavling={plots:{}};
+if(!S.kavling.plots)S.kavling.plots={};
+if(typeof S.gudangWood!=='number')S.gudangWood=0;
+if(typeof S.gudangStone!=='number')S.gudangStone=0;
+const key=(gx,gz)=>gx+','+gz;
+const center=g=>g*CELL;
+/* kavling warga NPC (simulasi) — tidak bisa diklaim pemain */
+const NPC_PLOTS={
+ '-4,-3':{owner:'Bu Sari',structure:{type:'kebun'}},
+ '-4,-2':{owner:'Bu Sari',structure:{type:'rumah',stage:3,wall:0xf8bbd0,roof:0x2e7d32}},
+ '5,3':{owner:'Pak Budi',structure:{type:'rumah',stage:3,wall:0xbbdefb,roof:0x1565c0}},
+ '6,3':{owner:'Pak Budi',structure:{type:'kebun'}},
+ '-3,5':{owner:'Mbak Rina',structure:{type:'kedai'}},
+ '9,-5':{owner:'Mas Dedi',structure:{type:'gudang'}},
+ '11,2':{owner:'Bu Tini',structure:{type:'sumur'}},
+ '-7,6':{owner:'Pak Joko',structure:{type:'rumah',stage:2,wall:0xfff9c4,roof:0xe65100}},
+};
+const BUILDINGS_RECT=[
+ {x:-20,z:-17,w:15,d:12},{x:0,z:-24,w:18,d:13},{x:21,z:-17,w:19,d:15},
+ {x:-21,z:15,w:13,d:11},{x:20,z:15,w:14,d:11},
+ {x:0,z:0,w:25,d:25},        // alun-alun
+ {x:0,z:24,w:15,d:13},       // kavling awal / lahan rumah lama
+];
+const ZONA_RECT=[
+ {x:178,z:58,w:68,d:56,label:'zona pelabuhan (rencana)'},
+ {x:70,z:-120,w:62,d:48,label:'lahan pertanian (rencana)'},
+ {x:-240,z:-240,w:96,d:84,label:'lahan kota cabang (rencana)'},
+];
+function rectHit(cx,cz,hw,hd,r){
+ return Math.abs(cx-r.x)<hw+r.w/2&&Math.abs(cz-r.z)<hd+r.d/2;}
+function distSeg(px,pz,x1,z1,x2,z2){
+ const dx=x2-x1,dz=z2-z1,L=dx*dx+dz*dz;
+ let t=L?((px-x1)*dx+(pz-z1)*dz)/L:0;t=Math.max(0,Math.min(1,t));
+ return Math.hypot(px-(x1+dx*t),pz-(z1+dz*t));}
+/* alasan petak tidak bisa dikavling, atau null bila bisa */
+function invalidReason(gx,gz){
+ const cx=center(gx),cz=center(gz),hw=CELL/2,hd=CELL/2;
+ if(cx-hw<-204||cz-hd<-204||cz+hd>204)return'di luar wilayah kavling Kota Mibu';
+ if(cx+hw>210)return'laut — melintas wajib kapal, tidak bisa dikavling';
+ for(const r of BUILDINGS_RECT)if(rectHit(cx,cz,hw,hd,r))
+  return'bangunan publik / alun-alun / kavling awal';
+ for(const r of ZONA_RECT)if(rectHit(cx,cz,hw,hd,r))return r.label;
+ if(Math.abs(cx)<hw+5)return'jalan utama utara–selatan';
+ if(Math.abs(cz)<hd+5&&cx<196)return'jalan utama barat–timur';
+ if(rectHit(cx,cz,hw,hd,{x:41,z:0,w:11,d:102}))return'sungai';
+ if(Math.hypot(cx+34,cz+34)<hd+8)return'kolam teratai';
+ if(distSeg(cx,cz,-187,-53,-53,-187)<11)return'jalan tanah ke kota cabang';
+ if(distSeg(cx,cz,34,26,156,114)<11)return'jalan tanah ke pelabuhan';
+ return null;}
+function plotAt(gx,gz){
+ const k=key(gx,gz);
+ if(S.kavling.plots[k])return{...S.kavling.plots[k],mine:true,gx,gz};
+ if(NPC_PLOTS[k])return{...NPC_PLOTS[k],mine:false,gx,gz};
+ return null;}
+function claimCost(gx,gz){
+ for(const[dx,dz]of[[1,0],[-1,0],[0,1],[0,-1]])
+  if(S.kavling.plots[key(gx+dx,gz+dz)])return CLAIM_ADJ_COST;
+ return CLAIM_COST;}
+function myPlotCount(){return Object.keys(S.kavling.plots).length;}
+
+/* ---------- visual grid & kavling ---------- */
+const gridGroup=new THREE.Group();gridGroup.visible=false;scene.add(gridGroup);
+(function buildGrid(){
+ // arsiran petak: hijau = bisa dikavling, merah = tidak bisa
+ const pos=[],col=[];
+ const cOk=new THREE.Color(0x69f0ae),cNo=new THREE.Color(0xff5252);
+ for(let gx=-17;gx<=17;gx++)for(let gz=-17;gz<=17;gz++){
+  const cx=center(gx),cz=center(gz);
+  if(cx+CELL/2>216)continue;
+  const c=invalidReason(gx,gz)?cNo:cOk;
+  const x1=cx-CELL/2+.25,x2=cx+CELL/2-.25,z1=cz-CELL/2+.25,z2=cz+CELL/2-.25,y=.24;
+  pos.push(x1,y,z1,x2,y,z1,x2,y,z2, x1,y,z1,x2,y,z2,x1,y,z2);
+  for(let i=0;i<6;i++)col.push(c.r,c.g,c.b);}
+ const geo=new THREE.BufferGeometry();
+ geo.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));
+ geo.setAttribute('color',new THREE.Float32BufferAttribute(col,3));
+ const mesh=new THREE.Mesh(geo,new THREE.MeshBasicMaterial({
+  vertexColors:true,transparent:true,opacity:.16,depthWrite:false}));
+ gridGroup.add(mesh);
+ // garis grid
+ const lp=[];
+ for(let g=-17;g<=18;g++){
+  const v=g*CELL-CELL/2;
+  lp.push(v,.3,-204, v,.3,204, -204,.3,v, 210,.3,v);}
+ const lg=new THREE.BufferGeometry();
+ lg.setAttribute('position',new THREE.Float32BufferAttribute(lp,3));
+ gridGroup.add(new THREE.LineSegments(lg,new THREE.LineBasicMaterial({
+  color:0xffffff,transparent:true,opacity:.5})));
+})();
+const highlight=box(CELL-.3,.5,CELL-.3,
+ new THREE.MeshBasicMaterial({color:0xffeb3b,transparent:true,opacity:.4,depthWrite:false}),
+ 0,.3,0,gridGroup);
+highlight.castShadow=false;highlight.visible=false;
+
+let kavlingVisuals=null;
+function fenceAround(g,cx,cz,hw,hd,color,tall){
+ const h=tall?1.7:1.05;
+ const posts=[];
+ for(let x=-hw;x<=hw+.1;x+=3){posts.push([cx+x,cz-hd],[cx+x,cz+hd]);}
+ for(let z=-hd+3;z<hd;z+=3){posts.push([cx-hw,cz+z],[cx+hw,cz+z]);}
+ posts.forEach(p=>cyl(.09,.11,h,0x8a5a33,p[0],h/2,p[1],g,7));
+ function rail(x1,z1,x2,z2,y){
+  const len=Math.hypot(x2-x1,z2-z1);
+  const r=box(len,.13,.13,color,(x1+x2)/2,y,(z1+z2)/2,g);
+  r.rotation.y=-Math.atan2(z2-z1,x2-x1);r.castShadow=false;}
+ for(const y of[h*.55,h*.92]){
+  rail(cx-hw,cz-hd,cx+hw,cz-hd,y);
+  rail(cx-hw,cz+hd,cx-1.6,cz+hd,y);rail(cx+1.6,cz+hd,cx+hw,cz+hd,y); // celah gerbang selatan
+  rail(cx-hw,cz-hd,cx-hw,cz+hd,y);
+  rail(cx+hw,cz-hd,cx+hw,cz+hd,y);}
+ // patok sudut berwarna
+ for(const sx of[-1,1])for(const sz of[-1,1]){
+  cyl(.16,.2,1.5,color,cx+sx*hw,.75,cz+sz*hd,g,8);
+  sph(.26,0xffca28,cx+sx*hw,1.62,cz+sz*hd,g);}}
+function structureVisual(g,cx,cz,st,ownerName){
+ if(!st)return;
+ const t=st.type;
+ if(t==='rumah'){
+  const stage=st.stage||1,wall=st.wall||S.wallColor,roof=st.roof||S.roofColor;
+  box(8.6,.9,7.2,0x9e9e9e,cx,.45,cz,g); // fondasi
+  if(stage>=2){
+   box(8,4.4,6.6,wall,cx,3.1,cz,g);
+   box(1.9,3.1,.25,0x4e342e,cx,1.95,cz+3.42,g); // pintu selatan
+   box(2.5,.45,.4,0xffca28,cx,3.75,cz+3.45,g);
+   for(const wx of[-2.5,2.5]){
+    box(1.5,1.5,.18,0xbbdefb,cx+wx,3.6,cz+3.38,g);
+    box(1.5,1.5,.18,0xbbdefb,cx+wx,3.6,cz-3.38,g);}
+   for(const sx of[-1,1])box(.7,4.4,.7,0xfff8e1,cx+sx*3.85,3.1,cz+3.15,g);
+   // teras kecil
+   box(6.4,.4,2.6,0xe6d7bd,cx,.35,cz+4.6,g);
+   for(const sx of[-1,1])cyl(.24,.28,3.4,0xfff8e1,cx+sx*2.9,2,cz+5.6,g);
+   const pr=box(7,.26,3.4,roof,cx,3.95,cz+4.7,g);pr.rotation.x=.2;}
+  if(stage>=3){
+   const r=new THREE.Mesh(new THREE.ConeGeometry(6.3,3.3,4),mat(roof));
+   r.position.set(cx,6.95,cz);r.rotation.y=Math.PI/4;r.scale.set(1.12,1,.94);
+   r.castShadow=true;g.add(r);
+   box(.9,2,.9,0xb56545,cx+2.5,7.6,cz-1.3,g);}
+ }else if(t==='pagar'){
+  fenceAround(g,cx,cz,5.2,5.2,0x5aa653,true);
+  // gerbang kayu (bisa dibuka/ditutup lewat interaksi)
+  const gate=new THREE.Group();gate.position.set(cx-1.6,0,cz+5.2);g.add(gate);
+  for(let i=0;i<4;i++)box(.62,1.5,.12,0xa9713f,.45+i*.82,.85,0,gate);
+  box(3.1,.18,.16,0x8a5a33,1.6,1.45,0,gate);box(3.1,.18,.16,0x8a5a33,1.6,.35,0,gate);
+  gate.rotation.y=st.open?-1.9:0;
+  g.userData.gate=gate;
+ }else if(t==='kebun'){
+  box(9.6,.5,9.6,0x6d4c41,cx,.25,cz,g);
+  for(let rI=0;rI<4;rI++){
+   box(8.8,.42,1.5,0x5d4037,cx,.55,cz-3.6+rI*2.4,g);
+   for(let i=0;i<6;i++){
+    const px=cx-3.8+i*1.55,pz=cz-3.6+rI*2.4;
+    cyl(.06,.06,.8,0x388e3c,px,1.05,pz,g,6);
+    sph(.52,[0x43a047,0x66bb6a,0xff7043,0xffca28][(rI+i)%4],px,1.55,pz,g);}}
+  cyl(.55,.42,.9,0xc65a3a,cx+4.4,.45,cz+4.4,g); // gentong siram
+ }else if(t==='sumur'){
+  cyl(1.9,2.1,1.5,0x90a4ae,cx,.75,cz,g,18);
+  cyl(1.55,1.55,.3,0x37474f,cx,1.5,cz,g,18);
+  const water=cyl(1.4,1.4,.18,new THREE.MeshLambertMaterial({color:0x4fc3f7,transparent:true,opacity:.9}),cx,1.42,cz,g,18);
+  water.castShadow=false;
+  for(const sx of[-1,1])cyl(.16,.2,3.6,0x6d4c41,cx+sx*2.1,1.8,cz,g,8);
+  const bar=cyl(.13,.13,4.6,0x8a5a33,cx,3.55,cz,g,8);bar.rotation.z=Math.PI/2;
+  const rf=box(5.6,.22,3.6,0xc62828,cx,4.35,cz,g);rf.rotation.x=.16;
+  cyl(.05,.05,1.5,0x5d4037,cx,2.8,cz,g,6);
+  cyl(.48,.38,.7,0xa9713f,cx,1.95,cz,g,12); // ember
+ }else if(t==='gudang'){
+  box(8.4,4.2,6.8,0xd7ccc8,cx,2.1,cz,g);
+  box(8.8,.7,7.2,0x8d6e63,cx,.35,cz,g);
+  const r=new THREE.Mesh(new THREE.ConeGeometry(6,2.8,4),mat(0x37474f));
+  r.position.set(cx,5.6,cz);r.rotation.y=Math.PI/4;r.scale.set(1.14,1,.94);r.castShadow=true;g.add(r);
+  box(3,3.2,.25,0x5d4037,cx,1.9,cz+3.52,g); // pintu gudang selatan
+  box(.14,3.2,.3,0xffca28,cx,1.9,cz+3.55,g);
+  for(const[ox,oz,s]of[[-4.9,3.4,1.5],[4.9,3.2,1.3],[4.9,1.4,1.1]])
+   box(s,s,s,0xa9713f,cx+ox,s/2,cz+oz,g);
+  for(let i=0;i<3;i++){const log=cyl(.3,.3,3,0x8a5a33,cx-4.9,.35+(i>1?.58:0),cz+.6+(i%2)*.68,g,9);
+   log.rotation.z=Math.PI/2;}
+ }else if(t==='kedai'){
+  box(8.6,.4,7,0xe6d7bd,cx,.2,cz,g);
+  box(7.6,2.3,2.4,0xe8873a,cx,1.55,cz-1.6,g); // meja dapur
+  box(8,.3,2.9,0xfff3e0,cx,2.85,cz-1.6,g);
+  cyl(1.15,1,1.3,0x90a4ae,cx-2,3.65,cz-1.6,g,16); // panci
+  sph(.42,0xd7ccc8,cx-2,4.45,cz-1.6,g);
+  for(const sx of[-1,1])for(const sz of[-1,1])
+   cyl(.16,.2,4.6,0x6d4c41,cx+sx*4,2.3,cz+sz*3.2,g,8);
+  const aw=box(9.4,.24,8,0xe65100,cx,4.95,cz,g);aw.rotation.x=.1; // atap kedai
+  const aw2=box(9.4,.2,2.2,0xffffff,cx,4.72,cz+3.4,g);aw2.rotation.x=.1;
+  for(const[ox,oz]of[[-2.6,2.2],[.4,2.6],[3.2,2.1]]){
+   cyl(1.05,1.05,.26,0x8d6e63,cx+ox,1.35,cz+oz,g,14);
+   cyl(.22,.3,1.35,0x6d4c41,cx+ox,.68,cz+oz,g,8);
+   cyl(.5,.5,.7,0xef5350,cx+ox-1.5,.35,cz+oz,g,10);
+   cyl(.5,.5,.7,0x42a5f5,cx+ox+1.5,.35,cz+oz,g,10);}
+  const sign=signBoard('🍜 KEDAI '+(ownerName||'WARGA'),'#e65100',7.6);
+  sign.position.set(cx,6.1,cz+3.4);g.add(sign);
+ }}
+function rebuildKavlingVisuals(){
+ if(kavlingVisuals)scene.remove(kavlingVisuals);
+ const g=new THREE.Group();scene.add(g);kavlingVisuals=g;
+ const all={};
+ Object.keys(NPC_PLOTS).forEach(k=>all[k]={...NPC_PLOTS[k],mine:false});
+ Object.keys(S.kavling.plots).forEach(k=>all[k]={...S.kavling.plots[k],mine:true});
+ Object.keys(all).forEach(k=>{
+  const[gx,gz]=k.split(',').map(Number);
+  const cx=center(gx),cz=center(gz),pl=all[k];
+  const owner=pl.mine?(S.user||'Warga'):pl.owner;
+  // arsiran kepemilikan
+  const tint=box(CELL-.4,.34,CELL-.4,new THREE.MeshBasicMaterial({
+   color:pl.mine?0x00e676:0xff9100,transparent:true,opacity:.22,depthWrite:false}),
+   cx,.2,cz,g);
+  tint.castShadow=false;
+  if(!pl.structure||pl.structure.type!=='pagar')
+   fenceAround(g,cx,cz,5.55,5.55,pl.mine?0x2e7d32:0xef6c00,false);
+  const pg=new THREE.Group();g.add(pg);
+  structureVisual(pg,cx,cz,pl.structure,owner);
+  // papan nama pemilik di gerbang selatan
+  const sign=signBoard((pl.mine?'📐 ':'🧑 ')+owner,pl.mine?'#2e7d32':'#ef6c00',6.4);
+  sign.position.set(cx,3.1,cz+5.9);g.add(sign);
+  for(const sx of[-1,1])cyl(.1,.12,2.2,0x6d4c41,cx+sx*2.7,1.1,cz+5.9,g,7);
+ });}
+rebuildKavlingVisuals();
+
+/* ---------- interior gudang & kedai kavling (bisa dimasuki) ---------- */
+const INT={gudang:{x:-400,z:150,name:'📦 Gudang Kavlingmu'},
+           kedai:{x:-400,z:195,name:'🍜 Kedai Kavlingmu'}};
+let interior=null; // {kind,returnX,returnZ,plotKey}
+(function buildInteriors(){
+ // gudang: ruangan berisi peti & tumpukan bahan
+ let c=INT.gudang,g=new THREE.Group();g.position.set(c.x,0,c.z);scene.add(g);
+ box(20,.4,15,0xbcaaa4,0,-.2,0,g);
+ box(20,6,.6,0xd7ccc8,0,3,-7.5,g);box(20,6,.6,0xd7ccc8,0,3,7.5,g);
+ box(.6,6,15,0xd7ccc8,-10,3,0,g);box(.6,6,15,0xd7ccc8,10,3,0,g);
+ box(2.6,3.8,.3,0x5d4037,0,1.9,7.1,g);
+ for(const[ox,oz,s]of[[-7,-4.5,2.6],[-4,-4.8,2],[7,-4.5,2.4],[7.2,-1.4,1.8],[-7.4,-.8,1.7]])
+  box(s,s,s,0xa9713f,ox,s/2,oz,g);
+ for(let i=0;i<5;i++){const log=cyl(.36,.36,4.2,0x8a5a33,-6.5,.4+(i>2?.7:0),3.4+(i%3)*.8,g,9);
+  log.rotation.z=Math.PI/2;}
+ sph(1.3,0x90a4ae,6.8,.95,4,g);sph(.95,0xb0bec5,8.3,.65,4.8,g);sph(.8,0x78909c,5.6,.55,5,g);
+ const gs=signBoard('📦 GUDANG BAHAN','#37474f',9);gs.position.set(0,4.9,-7);g.add(gs);
+ // kedai: dapur + meja pelanggan
+ c=INT.kedai;g=new THREE.Group();g.position.set(c.x,0,c.z);scene.add(g);
+ box(20,.4,15,0xef9a9a,0,-.2,0,g);
+ box(20,6,.6,0xfff3e0,0,3,-7.5,g);box(20,6,.6,0xfff3e0,0,3,7.5,g);
+ box(.6,6,15,0xfff3e0,-10,3,0,g);box(.6,6,15,0xfff3e0,10,3,0,g);
+ box(2.6,3.8,.3,0x4e342e,0,1.9,7.1,g);
+ box(13,2.4,3,0xe65100,0,1.2,-5,g);box(13.6,.35,3.6,0xffb74d,0,2.6,-5,g);
+ cyl(1.6,1.4,1.7,0x90a4ae,-3.6,3.6,-5,g,18);sph(.45,0xd7ccc8,-3.6,4.6,-5,g);
+ cyl(1.2,1.05,1.4,0xb0bec5,1.8,3.5,-5,g,16);
+ for(const[ox,oz]of[[-6,1.5],[0,3],[6,1.5]]){
+  cyl(1.7,1.7,.3,0x8d6e63,ox,1.6,oz,g,16);cyl(.24,.34,1.6,0x6d4c41,ox,.8,oz,g,8);
+  cyl(.72,.72,.9,0xef5350,ox-2.3,.45,oz,g,12);cyl(.72,.72,.9,0x42a5f5,ox+2.3,.45,oz,g,12);}
+ const ks=signBoard('🍜 KEDAI KAVLINGMU','#e65100',9.5);ks.position.set(0,4.9,-7);g.add(ks);
+})();
+
+/* ---------- mode kavling: state & HUD ---------- */
+let kavlingMode=false,selected=null,legacySelected=false;
+let camCenter={x:0,z:0},camHeight=62,frozenPos=null;
+const bar=document.createElement('div');bar.id='kavlingBar';
+$('hud').appendChild(bar);
+const STRUCTS=[
+ {type:'rumah',icon:'🏡',name:'Rumah',desc:'bertahap fondasi→dinding→atap, bisa dimasuki'},
+ {type:'pagar',icon:'🚧',name:'Pagar',desc:'4🪵 • gerbang bisa dibuka'},
+ {type:'kebun',icon:'🌱',name:'Kebun',desc:'10🪙+2🪵 • bisa dipanen'},
+ {type:'sumur',icon:'💧',name:'Sumur',desc:'6🪨+4🪵 • minum pulihkan energi'},
+ {type:'gudang',icon:'📦',name:'Gudang',desc:'20🪙+10🪵+4🪨 • bisa dimasuki, simpan bahan'},
+ {type:'kedai',icon:'🍜',name:'Kedai',desc:'30🪙+8🪵 • bisa dimasuki, jualan bakso'},
+];
+const HOUSE_STAGES=[
+ {name:'Fondasi',wood:0,stone:5},{name:'Dinding',wood:8,stone:0},
+ {name:'Atap',wood:6,stone:4}];
+function structCost(type,st){
+ if(type==='rumah'){const nx=HOUSE_STAGES[(st&&st.stage)||0];
+  return nx?{wood:nx.wood,stone:nx.stone,money:0,label:nx.name}:null;}
+ return{pagar:{wood:4,stone:0,money:0},kebun:{wood:2,stone:0,money:10},
+  sumur:{wood:4,stone:6,money:0},gudang:{wood:10,stone:4,money:20},
+  kedai:{wood:8,stone:0,money:30}}[type];}
+function costText(c){
+ const parts=[];
+ if(c.money)parts.push(c.money+'🪙');
+ if(c.wood)parts.push(c.wood+'🪵');
+ if(c.stone)parts.push(c.stone+'🪨');
+ return parts.join(' + ')||'gratis';}
+function canAfford(c){return S.money>=c.money&&S.wood>=c.wood&&S.stone>=c.stone;}
+function pay(c){S.money-=c.money;S.wood-=c.wood;S.stone-=c.stone;}
+function renderBar(){
+ if(!kavlingMode){bar.style.display='none';return;}
+ bar.style.display='block';
+ let html='<h3>📐 Mode Kavling</h3>';
+ html+='<div class="kstat"><span>🪙 '+S.money+' Koin Mibu</span><span>🪵 '+S.wood+'</span>'+
+  '<span>🪨 '+S.stone+'</span><span>📐 Kavlingmu: '+myPlotCount()+' petak + kavling awal</span></div>';
+ if(legacySelected){
+  const st=S.houseStage;
+  html+='<p><b>🏡 Kavling Awal</b> — lahan rumah pertamamu di selatan alun-alun. '+
+   'Tahap rumah: <b>'+st+'/3</b> ('+['lahan kosong','fondasi','dinding','selesai + atap'][st]+').</p>';
+  if(st<3){const c=structCost('rumah',{stage:st});
+   html+='<div class="krow"><button '+(canAfford(c)?'':'disabled')+
+    ' onclick="kavBuildLegacy()">🔨 Bangun '+c.label+' ('+costText(c)+')</button></div>';
+  }else html+='<p>✅ Rumah selesai — keluar mode kavling lalu jalan ke pintunya buat masuk.</p>';
+  html+=colorRow();
+ }else if(!selected){
+  html+='<p>Geser buat pan, cubit/scroll buat zoom. <b>Tap petak hijau</b> buat klaim '+
+   '(12×12 m, <b>'+CLAIM_COST+'🪙</b>, bersebelahan kavlingmu <b>'+CLAIM_ADJ_COST+'🪙</b>). '+
+   'Petak merah tidak bisa dikavling (jalan, sungai, laut, bangunan publik, zona rencana). '+
+   'Oranye = kavling warga lain.</p>';
+ }else{
+  const{gx,gz}=selected,cx=center(gx),cz=center(gz);
+  const pl=plotAt(gx,gz),bad=invalidReason(gx,gz);
+  html+='<p>Petak <b>('+cx+' m, '+cz+' m)</b> dari pusat kota • 12×12 m</p>';
+  if(bad){
+   html+='<p>🚫 Tidak bisa dikavling: <b>'+esc(bad)+'</b>.</p>';
+  }else if(!pl){
+   const cost=claimCost(gx,gz);
+   html+='<p>Petak kosong. Klaim jadi kavling <b>'+esc(S.user||'kamu')+'</b>?</p>'+
+    '<div class="krow"><button '+(S.money>=cost?'':'disabled')+
+    ' onclick="kavClaim()">📐 Klaim Petak — '+cost+'🪙</button></div>';
+   if(S.money<cost)html+='<p style="color:#c62828">Koin Mibu tidak cukup. Jualan bakso / misi harian dulu ya.</p>';
+  }else if(!pl.mine){
+   html+='<p>🧑 Kavling <b>'+esc(pl.owner)+'</b>'+(pl.structure?
+    ' — ada '+(STRUCTS.find(s=>s.type===pl.structure.type)||{}).name+'.':'')+
+    ' Tidak bisa diklaim.</p>';
+  }else{
+   const st=pl.structure;
+   html+='<p>✅ Kavling <b>'+esc(S.user||'kamu')+'</b>'+(st?
+    ' — '+(STRUCTS.find(s=>s.type===st.type)||{}).icon+' '+
+    (STRUCTS.find(s=>s.type===st.type)||{}).name+
+    (st.type==='rumah'?' tahap '+st.stage+'/3':'')+'.':' — masih kosong, bangun sesuatu yuk!')+'</p>';
+   html+='<div class="krow">';
+   if(!st){
+    STRUCTS.forEach(s=>{
+     const c=structCost(s.type,null);
+     html+='<button class="alt" '+(canAfford(c)?'':'disabled')+
+      ' onclick="kavBuild(\''+s.type+'\')" title="'+esc(s.desc)+'">'+s.icon+' '+s.name+
+      '<br><small>'+costText(c)+'</small></button>';});
+    html+='</div><p style="color:#607d8b;font-size:12.5px">'+
+     STRUCTS.map(s=>s.icon+' '+s.name+': '+s.desc).join(' • ')+'</p>';
+   }else if(st.type==='rumah'&&st.stage<3){
+    const c=structCost('rumah',st);
+    html+='<button '+(canAfford(c)?'':'disabled')+' onclick="kavBuild(\'rumah\')">🔨 Bangun '+
+     c.label+' ('+costText(c)+')</button>';
+   }
+   if(st)html+='<button class="red" onclick="kavDemolish()">🧨 Bongkar</button>';
+   html+='</div>';
+   if(st&&st.type==='rumah')html+=colorRow();
+  }
+ }
+ html+='<div class="krow"><button class="blue" onclick="kavSelectLegacy()">🏡 Kavling Awal</button>'+
+  '<button class="grey" onclick="kavExit()">✅ Selesai — Kembali Jalan Kaki</button></div>';
+ bar.innerHTML=html;}
+function colorRow(){
+ const walls=[0xffe0b2,0xc8e6c9,0xbbdefb,0xf8bbd0,0xfff9c4,0xd7ccc8];
+ const roofs=[0xc62828,0x1565c0,0x2e7d32,0x6a1b9a,0xe65100,0x37474f];
+ const sw=(arr,cur,fn)=>arr.map(c=>'<div class="sw '+(c===cur?'on':'')+
+  '" style="background:#'+c.toString(16).padStart(6,'0')+'" onclick="'+fn+'('+c+')"></div>').join('');
+ return '<p style="font-weight:800;margin-top:10px">Warna dinding</p><div class="swrow">'+
+  sw(walls,S.wallColor,'kavSetWall')+'</div>'+
+  '<p style="font-weight:800;margin-top:8px">Warna atap</p><div class="swrow">'+
+  sw(roofs,S.roofColor,'kavSetRoof')+'</div>';}
+window.kavSetWall=c=>{S.wallColor=c;
+ if(selected){const pl=S.kavling.plots[key(selected.gx,selected.gz)];
+  if(pl&&pl.structure&&pl.structure.type==='rumah')pl.structure.wall=c;}
+ save();rebuildKavlingVisuals();renderBar();};
+window.kavSetRoof=c=>{S.roofColor=c;
+ if(selected){const pl=S.kavling.plots[key(selected.gx,selected.gz)];
+  if(pl&&pl.structure&&pl.structure.type==='rumah')pl.structure.roof=c;}
+ save();rebuildKavlingVisuals();renderBar();};
+
+function selectCell(gx,gz){
+ selected={gx,gz};legacySelected=false;
+ highlight.visible=true;
+ highlight.position.set(center(gx),.3,center(gz));
+ const bad=invalidReason(gx,gz),pl=plotAt(gx,gz);
+ renderBar();
+ return{ok:!bad&&!pl,reason:bad||(pl?(pl.mine?'sudah kavlingmu':'kavling '+pl.owner):null),
+  gx,gz,plot:pl};}
+function selectAtWorld(x,z){
+ return selectCell(Math.round(x/CELL),Math.round(z/CELL));}
+window.kavSelectLegacy=function(){
+ legacySelected=true;selected=null;highlight.visible=false;
+ camCenter={x:0,z:24};renderBar();};
+window.kavClaim=function(){
+ if(!selected)return false;
+ const{gx,gz}=selected;
+ if(invalidReason(gx,gz)||plotAt(gx,gz))return false;
+ const cost=claimCost(gx,gz);
+ if(S.money<cost){toast('🪙 Koin Mibu tidak cukup buat klaim petak ini.');return false;}
+ S.money-=cost;
+ S.kavling.plots[key(gx,gz)]={owner:S.user||'Warga',structure:null,claimedAt:Date.now()};
+ save();refreshHUD();rebuildKavlingVisuals();renderBar();
+ toast('🎉 Petak terklaim! Kavling '+(S.user||'kamu')+' sekarang '+myPlotCount()+' petak.');
+ return true;};
+window.kavBuild=function(type){
+ if(!selected)return false;
+ const k=key(selected.gx,selected.gz),pl=S.kavling.plots[k];
+ if(!pl)return false;
+ const st=pl.structure;
+ if(st&&!(type==='rumah'&&st.type==='rumah'&&st.stage<3))return false;
+ const c=structCost(type,st);
+ if(!c||!canAfford(c)){toast('Bahan/Koin tidak cukup.');return false;}
+ pay(c);
+ if(type==='rumah'){
+  if(!st)pl.structure={type:'rumah',stage:1,wall:S.wallColor,roof:S.roofColor};
+  else{st.stage++;st.wall=S.wallColor;st.roof=S.roofColor;}
+  toast('🔨 Rumah tahap '+pl.structure.stage+'/3 — '+c.label+' selesai!');
+ }else{
+  pl.structure={type};
+  toast('🎉 '+(STRUCTS.find(s=>s.type===type)||{}).name+
+   ' berdiri di kavlingmu! Keluar mode kavling buat memakainya.');
+ }
+ save();refreshHUD();rebuildKavlingVisuals();renderBar();
+ return true;};
+window.kavDemolish=function(){
+ if(!selected)return;
+ const pl=S.kavling.plots[key(selected.gx,selected.gz)];
+ if(!pl||!pl.structure)return;
+ pl.structure=null;save();rebuildKavlingVisuals();renderBar();
+ toast('🧨 Struktur dibongkar. Petaknya tetap milikmu.');};
+window.kavBuildLegacy=function(){
+ const st=S.houseStage;if(st>=3)return false;
+ const c=structCost('rumah',{stage:st});
+ if(!canAfford(c)){toast('Bahan tidak cukup buat '+c.label+'.');return false;}
+ pay(c);S.houseStage++;
+ save();refreshHUD();renderBar();
+ toast('🎉 Kavling Awal: '+c.label+' selesai! Tahap '+S.houseStage+'/3.');
+ return true;};
+
+function enterKavling(focusLegacy){
+ if(P.zone!=='luar'||interior){toast('Keluar dulu ke kota buat masuk Mode Kavling 📐');return false;}
+ if($('start').style.display!=='none')return false;
+ kavlingMode=true;
+ frozenPos=P.pos.clone();
+ camCenter={x:P.pos.x,z:P.pos.z};camHeight=62;
+ gridGroup.visible=true;
+ $('joy').style.display='none';$('btns').style.display='none';
+ const side=$('sideBtns');if(side)side.style.display='none';
+ const mm=$('minimapWrap');if(mm)mm.style.display='none';
+ const pr=$('prompt');if(pr)pr.style.display='none';
+ window.closeModal&&window.closeModal();
+ rebuildKavlingVisuals();
+ if(focusLegacy)window.kavSelectLegacy();
+ else{selected=null;legacySelected=false;highlight.visible=false;renderBar();}
+ toast('📐 Mode Kavling: tap petak hijau buat klaim & bangun. Hanya di mode ini kamu bisa mengkavling!',4200);
+ return true;}
+function exitKavling(){
+ kavlingMode=false;selected=null;legacySelected=false;
+ gridGroup.visible=false;highlight.visible=false;
+ bar.style.display='none';
+ $('joy').style.display='';$('btns').style.display='';
+ const side=$('sideBtns');if(side)side.style.display='';
+ const mm=$('minimapWrap');if(mm)mm.style.display='';
+ if(frozenPos)P.pos.copy(frozenPos);
+ frozenPos=null;
+ G.setCam&&G.setCam(Math.PI,32,16);
+ toast('🚶 Kembali jalan kaki. Kavlingmu tersimpan.');
+ return true;}
+window.kavExit=exitKavling;
+window.enterKavling=enterKavling;
+
+/* tombol Mode Kavling di tombol samping + HP Warga */
+(function addButtons(){
+ const side=$('sideBtns');
+ if(side&&!$('btnKavling')){
+  const b=document.createElement('button');
+  b.className='sidebtn';b.id='btnKavling';b.innerHTML='📐<br>Kavling';
+  b.addEventListener('click',()=>enterKavling(false));
+  side.appendChild(b);}
+ const origHp=window.hpPanel;
+ if(origHp&&!window.__kavHp){
+  window.__kavHp=true;
+  window.hpPanel=function(){
+   origHp();
+   const grid=document.querySelector('.hpgrid');
+   if(grid&&!document.getElementById('btnKavlingHP')){
+    const b=document.createElement('button');
+    b.className='hpitem';b.id='btnKavlingHP';b.style.background='#2e7d32';
+    b.innerHTML='📐<br>Mode Kavling ('+myPlotCount()+' petak)';
+    b.onclick=()=>enterKavling(false);
+    grid.appendChild(b);}};}
+})();
+
+/* ---------- input mode kavling: pan, zoom, tap petak ---------- */
+const ray=new THREE.Raycaster();
+function pickCell(clientX,clientY){
+ const ndc=new THREE.Vector2((clientX/innerWidth)*2-1,-(clientY/innerHeight)*2+1);
+ ray.setFromCamera(ndc,camera);
+ const o=ray.ray.origin,d=ray.ray.direction;
+ if(Math.abs(d.y)<1e-6)return null;
+ const t=-o.y/d.y;if(t<0)return null;
+ return selectAtWorld(o.x+d.x*t,o.z+d.z*t);}
+let pointers=new Map(),panMoved=0,pinchDist=0;
+addEventListener('pointerdown',e=>{
+ if(!kavlingMode||e.target!==G.renderer.domElement)return;
+ e.stopPropagation();e.preventDefault();
+ pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});
+ panMoved=0;
+ if(pointers.size===2){
+  const p=[...pointers.values()];
+  pinchDist=Math.hypot(p[0].x-p[1].x,p[0].y-p[1].y);}
+},true);
+addEventListener('pointermove',e=>{
+ if(!kavlingMode||!pointers.has(e.pointerId))return;
+ e.stopPropagation();
+ const prev=pointers.get(e.pointerId);
+ const dx=e.clientX-prev.x,dy=e.clientY-prev.y;
+ pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});
+ if(pointers.size===2){
+  const p=[...pointers.values()];
+  const d=Math.hypot(p[0].x-p[1].x,p[0].y-p[1].y);
+  if(pinchDist>0)camHeight=Math.max(30,Math.min(150,camHeight*pinchDist/d));
+  pinchDist=d;panMoved=99;return;}
+ panMoved+=Math.abs(dx)+Math.abs(dy);
+ const scale=camHeight/innerHeight*1.9;
+ camCenter.x=Math.max(-230,Math.min(240,camCenter.x-dx*scale));
+ camCenter.z=Math.max(-230,Math.min(230,camCenter.z-dy*scale*.82));
+},true);
+function endPointer(e){
+ if(!kavlingMode||!pointers.has(e.pointerId))return;
+ e.stopPropagation();
+ const wasTap=pointers.size===1&&panMoved<8;
+ pointers.delete(e.pointerId);
+ if(wasTap)pickCell(e.clientX,e.clientY);}
+addEventListener('pointerup',endPointer,true);
+addEventListener('pointercancel',endPointer,true);
+addEventListener('wheel',e=>{
+ if(!kavlingMode||e.target!==G.renderer.domElement)return;
+ e.stopPropagation();e.preventDefault();
+ camHeight=Math.max(30,Math.min(150,camHeight+(e.deltaY>0?9:-9)));
+},{capture:true,passive:false});
+addEventListener('keydown',e=>{
+ if(kavlingMode&&e.key==='Escape'){e.stopPropagation();exitKavling();}
+},true);
+
+/* ---------- interaksi di luar mode kavling ---------- */
+let pendingReturn=null,prevZone=P.zone,lastInteract={};
+function myStructures(){
+ return Object.keys(S.kavling.plots).map(k=>{
+  const[gx,gz]=k.split(',').map(Number);
+  return{gx,gz,x:center(gx),z:center(gz),plot:S.kavling.plots[k]};})
+  .filter(o=>o.plot.structure);}
+function nearestKavlingAction(){
+ if(P.zone!=='luar'||kavlingMode)return null;
+ if(interior){
+  const c=INT[interior.kind];
+  if(Math.hypot(P.pos.x-c.x,P.pos.z-(c.z+5.6))<3.6)
+   return{label:'⬅ Keluar ke Kavlingmu',fn:exitInterior};
+  if(interior.kind==='gudang'&&P.pos.z<c.z+1)
+   return{label:'📦 Simpan / Ambil Bahan',fn:gudangPanel};
+  if(interior.kind==='kedai'&&P.pos.z<c.z+1)
+   return{label:'🍜 Dapur & Jualan Bakso',fn:()=>window.baksoPanel&&window.baksoPanel()};
+  return null;}
+ // lahan lama: membangun hanya lewat mode kavling
+ if(Math.hypot(P.pos.x-0,P.pos.z-24)<8.5&&S.houseStage<3)
+  return{label:'📐 Kavling Awal — Bangun di Mode Kavling',fn:()=>enterKavling(true)};
+ for(const o of myStructures()){
+  const st=o.plot.structure;
+  const doorZ=o.z+5.6;
+  if(st.type==='rumah'&&st.stage>=3&&Math.hypot(P.pos.x-o.x,P.pos.z-doorZ)<3.6)
+   return{label:'🚪 Masuk Rumah Kavlingmu',fn:()=>{
+     pendingReturn={x:o.x,z:doorZ+1.2};G.enterRoom('rumahku');}};
+  if(st.type==='gudang'&&Math.hypot(P.pos.x-o.x,P.pos.z-doorZ)<3.6)
+   return{label:'🚪 Masuk Gudang Kavlingmu',fn:()=>enterInterior('gudang',o)};
+  if(st.type==='kedai'&&Math.hypot(P.pos.x-o.x,P.pos.z-doorZ)<3.8)
+   return{label:'🚪 Masuk Kedai Kavlingmu',fn:()=>enterInterior('kedai',o)};
+  if(st.type==='sumur'&&Math.hypot(P.pos.x-o.x,P.pos.z-o.z)<4.2)
+   return{label:'💧 Timba & Minum Air Sumur',fn:()=>useSumur(o)};
+  if(st.type==='kebun'&&Math.hypot(P.pos.x-o.x,P.pos.z-o.z)<6.4)
+   return{label:'🌱 Panen Kebun Kavlingmu',fn:()=>useKebun(o)};
+  if(st.type==='pagar'&&Math.hypot(P.pos.x-o.x,P.pos.z-(o.z+5.2))<3.6)
+   return{label:st.open?'🚧 Tutup Gerbang Pagar':'🚧 Buka Gerbang Pagar',fn:()=>{
+     st.open=!st.open;save();rebuildKavlingVisuals();
+     toast(st.open?'🚧 Gerbang dibuka.':'🚧 Gerbang ditutup.');}};
+ }
+ return null;}
+function enterInterior(kind,o){
+ interior={kind,returnX:o.x,returnZ:o.z+6.8,plotKey:key(o.gx,o.gz)};
+ const c=INT[kind];
+ P.pos.set(c.x,0,c.z+4.6);P.face=Math.PI;
+ G.setCam&&G.setCam(Math.PI,20,13);
+ const loc=$('loc');if(loc)loc.textContent=c.name;
+ toast(c.name+' — jalan ke pintu selatan buat keluar',2600);}
+function exitInterior(){
+ if(!interior)return;
+ P.pos.set(interior.returnX,0,interior.returnZ);P.face=0;
+ interior=null;
+ G.setCam&&G.setCam(0,32,16);
+ const loc=$('loc');if(loc)loc.textContent='🏙️ Kota Mibu';
+ window.closeModal&&window.closeModal();}
+function gudangPanel(){
+ const sheet=$('sheet');if(!sheet)return;
+ sheet.innerHTML='<h2>📦 Gudang Kavlingmu</h2>'+
+ '<p>Simpan bahan biar tasmu ringan, ambil lagi kapan saja.</p>'+
+ '<div class="stat"><span>Di tas</span><span>🪵 '+S.wood+' • 🪨 '+S.stone+'</span></div>'+
+ '<div class="stat"><span>Di gudang</span><span>🪵 '+S.gudangWood+' • 🪨 '+S.gudangStone+'</span></div>'+
+ '<div class="row"><button class="act" onclick="gudangMove(\'simpan\')">📥 Simpan Semua Bahan</button>'+
+ '<button class="act alt" onclick="gudangMove(\'ambil\')">📤 Ambil Semua Bahan</button></div>'+
+ '<button class="close" onclick="closeModal()">Tutup</button>';
+ $('modal').style.display='flex';}
+window.gudangMove=function(dir){
+ if(dir==='simpan'){S.gudangWood+=S.wood;S.gudangStone+=S.stone;S.wood=0;S.stone=0;}
+ else{S.wood+=S.gudangWood;S.stone+=S.gudangStone;S.gudangWood=0;S.gudangStone=0;}
+ save();refreshHUD();gudangPanel();};
+function useSumur(o){
+ const k='sumur'+key(o.gx,o.gz),now=Date.now();
+ if(now-(lastInteract[k]||0)<30000){toast('💧 Sumurnya lagi diisi ulang, tunggu sebentar ya.');return;}
+ lastInteract[k]=now;
+ S.energy=Math.min(100,S.energy+25);save();refreshHUD();
+ toast('💧 Segar! Energi +25 (sekarang '+Math.round(S.energy)+').');}
+function useKebun(o){
+ const k='kebun'+key(o.gx,o.gz),now=Date.now();
+ if(now-(lastInteract[k]||0)<60000){toast('🌱 Kebunnya masih tumbuh, panen lagi sebentar lagi.');return;}
+ lastInteract[k]=now;
+ S.money+=18;S.wood+=1;save();refreshHUD();
+ toast('🌱 Panen! +18 Koin Mibu dan +1 kayu dari kebunmu.');}
+/* tombol AKSI / E: dahulukan interaksi kavling */
+function tryKavlingAction(e){
+ if(kavlingMode)return false;
+ const a=nearestKavlingAction();
+ if(!a)return false;
+ if($('modal').style.display==='flex')return false;
+ e.stopPropagation();e.preventDefault();
+ a.fn();return true;}
+$('btnAct').addEventListener('click',tryKavlingAction,true);
+addEventListener('keydown',e=>{
+ if(e.key.toLowerCase()==='e')tryKavlingAction(e);
+},true);
+
+/* ---------- loop kavling ---------- */
+function animateKavling(){
+ requestAnimationFrame(animateKavling);
+ if(kavlingMode){
+  if(frozenPos){P.pos.copy(frozenPos);P.moving=false;}
+  camera.position.set(camCenter.x,camHeight,camCenter.z+camHeight*.58);
+  camera.lookAt(camCenter.x,0,camCenter.z);
+  const pr=$('prompt');if(pr)pr.style.display='none';
+ }else if(interior){
+  const c=INT[interior.kind];
+  P.pos.x=Math.max(c.x-8.6,Math.min(c.x+8.6,P.pos.x));
+  P.pos.z=Math.max(c.z-5.9,Math.min(c.z+6.2,P.pos.z));
+  const a=nearestKavlingAction(),pr=$('prompt');
+  if(pr&&$('modal').style.display!=='flex'&&$('start').style.display==='none'){
+   if(a){pr.textContent='👉 '+a.label+'  (tombol AKSI / E)';pr.style.display='block';}
+   else pr.style.display='none';}
+ }else{
+  const a=nearestKavlingAction();
+  if(a&&$('modal').style.display!=='flex'&&$('start').style.display==='none'){
+   const pr=$('prompt');
+   if(pr){pr.textContent='👉 '+a.label+'  (tombol AKSI / E)';pr.style.display='block';}}
+ }
+ // kembali dari interior rumah kavling ke depan pintunya (bukan lahan lama)
+ if(prevZone!=='luar'&&P.zone==='luar'&&pendingReturn){
+  P.pos.set(pendingReturn.x,0,pendingReturn.z);P.face=0;
+  pendingReturn=null;}
+ prevZone=P.zone;
+}
+animateKavling();
+
+G.kavling={enter:enterKavling,exit:exitKavling,selectCell,selectAtWorld,
+ claim:window.kavClaim,build:window.kavBuild,buildLegacy:window.kavBuildLegacy,
+ invalidReason,plotAt,claimCost,myPlotCount,nearestAction:nearestKavlingAction,
+ enterInterior,exitInterior,
+ get mode(){return kavlingMode;},get selected(){return selected;},
+ get interior(){return interior;},
+ NPC_PLOTS,CELL,CLAIM_COST,CLAIM_ADJ_COST,
+ setView(x,z,h){camCenter={x,z};if(h)camHeight=Math.max(30,Math.min(150,h));}};
+})();
+</script>
+<script>
+'use strict';
+/* ===== Perbaikan: tombol lari tahan, pitch kamera, NPC diam & bisa diajak ngomong =====
+   Warga saat ini NPC simulasi lokal — BUKAN pemain online. Struktur data
+   warga disiapkan di __game.warga agar nanti mudah diganti data online. */
+(function(){
+const G=window.__game; if(!G||!window.THREE)return;
+const scene=G.scene,camera=G.camera,S=G.S,P=G.P;
+const $=id=>document.getElementById(id);
+const esc=s=>String(s||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+/* ---------- 1) tombol Lari: tahan = lari, lepas = jalan ---------- */
+let runHold=false;
+const btnRun=$('btnRun');
+function setRun(on){
+ if(runHold===on)return;runHold=on;
+ // pakai jalur Shift yang sama dengan keyboard (kecepatan lari game)
+ dispatchEvent(new KeyboardEvent(on?'keydown':'keyup',{key:'Shift'}));
+ if(btnRun){btnRun.textContent=on?'🏃 LARI!':'🏃 Tahan Lari';
+  btnRun.style.background=on?'#e65100':'';
+  btnRun.style.transform=on?'scale(.93)':'';}}
+if(btnRun){
+ btnRun.textContent='🏃 Tahan Lari';
+ btnRun.style.touchAction='none';btnRun.style.userSelect='none';
+ btnRun.addEventListener('pointerdown',e=>{
+  e.preventDefault();e.stopPropagation();
+  try{btnRun.setPointerCapture(e.pointerId);}catch(_){}
+  setRun(true);});
+ ['pointerup','pointercancel','pointerleave','lostpointercapture'].forEach(ev=>
+  btnRun.addEventListener(ev,()=>setRun(false)));
+ btnRun.addEventListener('contextmenu',e=>e.preventDefault());
+ // cegah toggle lama ikut jalan saat klik lepas
+ const btns=$('btns');
+ if(btns)btns.addEventListener('click',e=>{
+  if(e.target===btnRun){e.stopPropagation();e.preventDefault();}},true);
+ addEventListener('blur',()=>setRun(false));
+}
+
+/* ---------- 2) pitch kamera: drag vertikal naik-turun ---------- */
+let camPitch=Math.atan2(16-3.2,32); // sudut awal sama seperti sebelumnya
+const PITCH_MIN=.12,PITCH_MAX=.95;  // ~7°..54°, tidak tembus tanah
+let camDrag=null;
+addEventListener('pointerdown',e=>{
+ if(e.target!==G.renderer.domElement)return;
+ if(G.kavling&&G.kavling.mode)return;
+ camDrag={y:e.clientY,pitch:camPitch,id:e.pointerId};
+},true);
+addEventListener('pointermove',e=>{
+ if(!camDrag||e.pointerId!==camDrag.id)return;
+ if(G.kavling&&G.kavling.mode)return;
+ // seret ke atas = kamera naik (melihat dari atas), ke bawah = kamera turun
+ camPitch=Math.max(PITCH_MIN,Math.min(PITCH_MAX,
+  camDrag.pitch-(e.clientY-camDrag.y)*.005));
+},true);
+['pointerup','pointercancel'].forEach(ev=>
+ addEventListener(ev,e=>{if(camDrag&&e.pointerId===camDrag.id)camDrag=null;},true));
+
+/* ---------- 3) warga NPC: diam di tempat, jujur bukan online ---------- */
+const citizens=(G.upgrade&&G.upgrade.citizens)||[];
+/* titik diam tiap NPC: depan bangunan, alun-alun, bangku, dermaga, pantai */
+const HOMES=[
+ {x:-8,z:-14,face:0,role:'depan Balai Kota'},        // Bu Sari
+ {x:8,z:-14,face:0,role:'depan Balai Kota'},         // Pak Budi
+ {x:20,z:23.5,face:Math.PI,role:'depan Kedai Bakso'},// Mbak Rina
+ {x:17,z:-7,face:0,role:'depan GOR Badminton'},      // Mas Dedi
+ {x:168,z:12,face:Math.PI/2,role:'Pantai Timur'},    // Bu Tini
+ {x:-16,z:-8,face:0,role:'depan Penginapan'},        // Pak Joko
+ {x:-8.5,z:-6.2,face:Math.PI/4,role:'bangku alun-alun'}, // Mbak Ani
+ {x:8.5,z:10.2,face:-Math.PI*3/4,role:'bangku alun-alun'},// Mas Rudi
+ {x:6,z:8,face:-Math.PI/2,role:'alun-alun'},         // Dek Lala
+ {x:-6,z:-8,face:Math.PI/2,role:'alun-alun'},        // Pak Haji Umar
+ {x:-18,z:22.5,face:Math.PI,role:'depan Rumah MC'},  // Bu Wati
+ {x:-30,z:-26,face:.6,role:'tepi hutan'},            // Mas Fajar
+ {x:35,z:7,face:-Math.PI/2,role:'jembatan sungai'},  // Mbak Sinta
+ {x:196,z:52,face:Math.PI/2,role:'dermaga pantai'},  // Pak Darto
+];
+const DIALOGS={
+ 'Bu Sari':{lines:['Halo, warga baru! Aku Bu Sari. Balai kota di belakangku ini rumah Pak Misop, walikota pertama kita.',
+   'Kalau mau tanah sendiri, buka Mode Kavling pakai tombol 📐. Tap petak hijau buat klaim, harganya 50 Koin Mibu.',
+   'Kavlingku yang ada kebunnya di barat laut kota. Jangan diklaim ya, itu punyaku!'],
+  choices:[['Gimana cari Koin Mibu?','Jualan bakso di kedai, menang badminton di GOR, atau selesaikan misi harian. Cepat terkumpul kok!'],
+           ['Makasih, Bu!','Sama-sama! Selamat jadi warga Kota Mibu.']]},
+ 'Pak Budi':{lines:['Pak Budi di sini. Aku sudah klaim dua petak bersebelahan, bangun rumah sama kebun.',
+   'Tips: petak yang bersebelahan kavlingmu sendiri lebih murah, cuma 40 Koin. Jadi lahanmu bisa makin luas.'],
+  choices:[['Bangun rumah butuh apa?','Fondasi 5 batu, dinding 8 kayu, atap 6 kayu + 4 batu. Semua dibangun dari Mode Kavling.'],
+           ['Siap, Pak!','Gas! Jangan lupa istirahat kalau energi habis.']]},
+ 'Mbak Rina':{lines:['Hai! Kedai bakso ini fitur usaha usul @waliuludano. Kamu bisa masak dan jualan sendiri di dalam.',
+   'Beli daging, mie, bumbu, masak jadi 3 porsi, jual 15 Koin per porsi. Pelanggan datang sendiri.'],
+  choices:[['Kedai di kavling bisa juga?','Bisa! Bangun kedai di kavlingmu lewat Mode Kavling, terus masuk dan jualan dari dapurnya.'],
+           ['Laper nih…','Masuk aja, baksonya masih hangat!']]},
+ 'Mas Dedi':{lines:['GOR Badminton ini usul @zalfa_mirzansyah, dibangun Episode 2. Bisa dimasuki dan dimainkan beneran!',
+   'Menang duluan 5 poin dapat 30 Koin Mibu. Berani lawan aku?'],
+  choices:[['Ayo tanding!','Masuk GOR, jalan ke lapangan, tekan AKSI. Siapkan raketmu!'],
+           ['Nanti dulu deh','Oke, aku tunggu di sini. Aku memang diam di sini terus, hehe.']]},
+ 'Bu Tini':{lines:['Pantai timur ini batas kota kita. Di seberang laut sana ada pulau-pulau jauh.',
+   'Melintas laut tidak bisa jalan kaki, wajib bangun kapal sendiri. Blueprint kapalnya dari misi rahasia yang susah, kata Pak Misop.'],
+  choices:[['Misi rahasia di mana?','Belum ada yang tahu persis. Rajin-rajin bantu warga dan jelajahi kota, petunjuknya muncul pelan-pelan.'],
+           ['Lautnya indah ya','Iya, apalagi pas senja. Obor dermaga menyala, bukan lampu listrik.']]},
+ 'Pak Joko':{lines:['Penginapan ini tempat semua warga baru mulai. Istirahat di dalam gratis, energi langsung penuh.',
+   'Energi kepakai buat lari, tebang pohon, pecah batu, dan masak bakso.'],
+  choices:[['Cara lari gimana?','Tahan tombol 🏃 Lari sambil gerakkan analog. Di keyboard tahan Shift. Lepas ya jalan lagi.'],
+           ['Makasih infonya','Sama-sama, selamat istirahat!']]},
+ 'Mbak Ani':{lines:['Aku suka duduk di bangku alun-alun. Dari sini kelihatan semua bangunan kota.',
+   'Kamera bisa kamu seret ke kanan-kiri buat memutar, dan ke atas-bawah buat naik-turun sudutnya. Cubit buat zoom.'],
+  choices:[['Kotanya masih kecil ya','Baru Episode 2! Bangunan berikutnya dari komen warga. Kamu sudah komen belum?'],
+           ['Santai banget di sini','Iya, Kota Mibu memang kota santai.']]},
+ 'Mas Rudi':{lines:['Halo! Aku Mas Rudi. Dulu tanah ini kosong melompong, sekarang ada balai kota segala.',
+   'Nama Kota Mibu itu usul @lineekiu, menang 7 like. Mibu itu bumi yang ditukar suku katanya.'],
+  choices:[['Bumi beneran?','Iya, dunia ini bentuknya bumi persis dan skalanya 1:1. Cek Peta Bumi di HP Warga!'],
+           ['Keren juga','Makanya betah aku di sini.']]},
+ 'Dek Lala':{lines:['Kak! Kak! Sudah lihat ayam sama kucing di alun-alun? Lucu banget!',
+   'Aku mau bangun rumah pink nanti. Warna dinding sama atapnya bisa diganti-ganti loh di Mode Kavling.'],
+  choices:[['Rumah pink bagus tuh','Iya kan! Nanti main ke rumahku ya, Kak!'],
+           ['Ayamnya di mana?','Keliling alun-alun, Kak. Kadang mematuk-matuk tanah.']]},
+ 'Pak Haji Umar':{lines:['Assalamualaikum, Nak. Selamat datang di Kota Mibu.',
+   'Kota ini dibangun dari komen warga, pelan-pelan seperti peradaban dari nol. Belum ada listrik, malam kita pakai obor.'],
+  choices:[['Waalaikumsalam, Pak','Semoga betah dan berkah tinggal di sini, Nak.'],
+           ['Kapan ada listrik?','Nanti kalau warga mengusulkan pembangkit listrik dan dibangun. Sabar ya.']]},
+ 'Bu Wati':{lines:['Rumah MC di belakangku. MC itu pemandu kota, dia yang menyambut warga di Episode 1 waktu tanah masih kosong.',
+   'Kalau bingung arah, pakai menu Cari di HP Warga. Ada panah penunjuk, soalnya di sini tidak ada teleport.'],
+  choices:[['MC-nya di dalam?','Kadang di dalam rumahnya, kadang di luar dekat penginapan. Sapa aja!'],
+           ['Makasih, Bu','Sama-sama, Nak.']]},
+ 'Mas Fajar':{lines:['Hutan di barat laut ini sumber kayu dan batu. Tebang pohon dapat kayu, pecah batu dapat batu.',
+   'Bahan itu buat bangun rumah dan struktur di kavling: pagar, kebun, sumur, gudang, kedai.'],
+  choices:[['Ada yang rahasia di hutan?','Kata orang tua dulu, blueprint kapal disembunyikan lewat misi rahasia. Mungkin petunjuknya di hutan, mungkin di laut. Aku belum berani memastikan.'],
+           ['Siap, makasih','Hati-hati, energimu jangan sampai habis di tengah hutan.']]},
+ 'Mbak Sinta':{lines:['Sungai kecil ini mengalir di timur kota, jembatannya dari kayu.',
+   'Petak sungai tidak bisa dikavling ya. Yang bisa itu tanah kosong: sekitar kota, hutan, sampai pantai.'],
+  choices:[['Jalan juga tidak bisa?','Betul, jalan, sungai, laut, bangunan publik, dan zona rencana semua merah di Mode Kavling.'],
+           ['Airnya jernih','Iya, enak buat santai sore-sore.']]},
+ 'Pak Darto':{lines:['Aku Pak Darto, penjaga dermaga. Perahu kecil itu belum bisa menyeberang jauh.',
+   'Kapal beneran harus dibangun sendiri, dan blueprint-nya cuma dari misi rahasia yang lumayan susah. Itu aturan kota ini.'],
+  choices:[['Petunjuk misi rahasianya?','Dengar-dengar, bantu warga sampai dipercaya, lalu Pak Misop akan membuka jalan. Jangan bilang-bilang aku yang bilang.'],
+           ['Dermaganya bagus','Nanti kalau pelabuhan dibangun dari komen warga, dermaga ini jadi ramai.']]},
+};
+/* struktur data warga: sekarang NPC lokal, nanti tinggal diganti sumber online */
+const wargaData={
+ source:'npc-lokal', online:false,
+ note:'Warga yang tampil adalah NPC simulasi lokal. Online antar pemain asli menyusul.',
+ list:citizens.map((c,i)=>({
+  id:'npc-'+i, name:c.name, kind:'npc',
+  home:HOMES[i]?{x:HOMES[i].x,z:HOMES[i].z,face:HOMES[i].face,role:HOMES[i].role}:null,
+  dialog:DIALOGS[c.name]||null,
+  ref:c})),
+};
+G.warga=wargaData;
+citizens.forEach((c,i)=>{
+ const h=HOMES[i];if(!h)return;
+ c.home=h;c.target=null;c.wait=1e9;
+ c.p.position.set(h.x,0,h.z);c.face=h.face;c.p.rotation.y=h.face;
+ if(c.plate)c.plate.position.set(h.x,6.15,h.z);
+});
+/* label jujur di HUD + HP Warga + Chat (diperbarui berkala agar tidak tertimpa) */
+function honestLabels(){
+ const sheet=$('sheet');
+ if(sheet&&$('modal').style.display==='flex'){
+  sheet.querySelectorAll('.stat').forEach(el=>{
+   if(el.textContent.includes('Warga Kota Mibu')&&el.textContent.includes('128'))
+    el.innerHTML='<span>🧑 Warga Kota Mibu</span><span>'+citizens.length+
+     ' warga NPC (online antar pemain menyusul)</span>';});
+  if(sheet.innerHTML.includes('Chat Warga')&&!sheet.querySelector('.npcnote')){
+   const d=document.createElement('p');d.className='npcnote';
+   d.style.cssText='color:#78909c;font-size:12.5px';
+   d.textContent='Catatan: warga di chat ini NPC simulasi lokal. Chat online antar pemain asli menyusul.';
+   const log=$('chatLog');if(log)sheet.insertBefore(d,log);}}
+}
+setInterval(honestLabels,1000);honestLabels();
+
+/* ---------- ngobrol sama NPC ---------- */
+function nearestNPC(){
+ if(P.zone!=='luar'||(G.kavling&&G.kavling.mode)||(G.kavling&&G.kavling.interior))return null;
+ let best=null,bd=4.2;
+ citizens.forEach(c=>{
+  const d=Math.hypot(P.pos.x-c.p.position.x,P.pos.z-c.p.position.z);
+  if(d<bd){bd=d;best=c;}});
+ return best;}
+function talkNPC(c){
+ const d=DIALOGS[c.name]||{lines:['Halo, warga!'],choices:[]};
+ const sheet=$('sheet');if(!sheet)return;
+ const home=c.home?c.home.role:'Kota Mibu';
+ sheet.innerHTML='<h2>🧑 '+esc(c.name)+'</h2>'+
+  '<p style="color:#78909c;font-size:12.5px;margin:0">Warga NPC • '+esc(home)+'</p>'+
+  d.lines.map(l=>'<p>'+esc(l)+'</p>').join('')+
+  '<div id="npcReply"></div>'+
+  '<div class="row">'+d.choices.map((ch,i)=>
+   '<button class="act '+(i?'grey':'blue')+'" onclick="npcChoice(\''+
+   esc(c.name).replace(/'/g,"\\'")+'\','+i+')">'+esc(ch[0])+'</button>').join('')+'</div>'+
+  '<button class="close" onclick="closeModal()">Sampai jumpa!</button>';
+ $('modal').style.display='flex';}
+window.npcChoice=function(name,i){
+ const d=DIALOGS[name];if(!d||!d.choices[i])return;
+ const el=$('npcReply');if(!el)return;
+ el.innerHTML='<div class="hist"><b>'+esc(name)+':</b><p>'+esc(d.choices[i][1])+'</p></div>';};
+function tryTalk(e){
+ if($('modal').style.display==='flex')return false;
+ if($('start').style.display!=='none')return false;
+ const c=nearestNPC();if(!c)return false;
+ e.stopPropagation();e.preventDefault();
+ talkNPC(c);return true;}
+const btnsEl=$('btns');
+if(btnsEl)btnsEl.addEventListener('click',e=>{
+ if(e.target===$('btnAct'))tryTalk(e);},true);
+addEventListener('keydown',e=>{
+ if(e.key.toLowerCase()==='e')tryTalk(e);},true);
+
+/* ---------- loop: NPC diam idle + pitch kamera ---------- */
+const clockF=new THREE.Clock();
+function animateFix(){
+ requestAnimationFrame(animateFix);
+ const t=clockF.elapsedTime;
+ // NPC manusia diam di titiknya, idle halus saja
+ citizens.forEach((c,i)=>{
+  const h=c.home;if(!h)return;
+  c.target=null;c.wait=1e9;
+  c.p.position.x=h.x;c.p.position.z=h.z;
+  c.p.position.y=Math.sin(t*1.8+i*1.7)*.045; // napas halus
+  c.p.rotation.y=h.face+Math.sin(t*.6+i*2.3)*.07; // goyang kecil
+  const u=c.p.userData;
+  if(u){const sw=Math.sin(t*1.8+i*1.7)*.07;
+   u.armL.rotation.x=sw;u.armR.rotation.x=-sw;
+   u.legL.rotation.x=0;u.legR.rotation.x=0;}
+  if(c.plate){c.plate.position.set(h.x,6.15+c.p.position.y,h.z);
+   c.plate.visible=P.zone==='luar';}
+  if(c.bubble)c.bubble.position.set(h.x,7.9+c.p.position.y,h.z);
+ });
+ // pitch kamera (di luar mode kavling & tur)
+ const tourOn=G.upgrade&&G.upgrade.tour;
+ if(!tourOn&&!(G.kavling&&G.kavling.mode)&&$('start').style.display==='none'){
+  const dx=camera.position.x-P.pos.x,dz=camera.position.z-P.pos.z;
+  const dist=Math.hypot(dx,dz);
+  if(dist>1&&G.setCam){
+   const yaw=Math.atan2(dx,dz);
+   const camH=Math.max(4.5,3.2+Math.tan(camPitch)*dist);
+   G.setCam(yaw,undefined,camH);}
+ }
+ // prompt ngobrol
+ const c=nearestNPC();
+ if(c&&$('modal').style.display!=='flex'&&$('start').style.display==='none'){
+  const pr=$('prompt');
+  if(pr){pr.textContent='👉 💬 Ngobrol sama '+c.name+'  (tombol AKSI / E)';
+   pr.style.display='block';}}
+}
+animateFix();
+G.fixes={get runHold(){return runHold;},setRun,
+ get camPitch(){return camPitch;},
+ setPitch(v){camPitch=Math.max(PITCH_MIN,Math.min(PITCH_MAX,v));},
+ nearestNPC,talkNPC,warga:wargaData,HOMES,DIALOGS};
+})();
+</script>
+<script>
+'use strict';
+/* ===== Lapisan ONLINE Kota Mibu (chat global, presence, save sinkron) =====
+   Berbicara ke database lewat REST. Alamat server tidak ditampilkan ke
+   pemain di UI mana pun. Login Google: isi GOOGLE_CONFIG di bawah dengan
+   konfigurasi web app Firebase untuk mengaktifkannya (parent yang meminta
+   konfigurasinya ke Khristopher); selama kosong, Kartu Warga tetap jalan. */
+(function(){
+const G=window.__game; if(!G||!window.THREE)return;
+const scene=G.scene,S=G.S,P=G.P;
+const $=id=>document.getElementById(id);
+const esc=s=>String(s||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const DB=atob('aHR0cHM6Ly9rb3RhLTJlNDA4LWRlZmF1bHQtcnRkYi5hc2lhLXNvdXRoZWFzdDEuZmlyZWJhc2VkYXRhYmFzZS5hcHA=');
+const GOOGLE_CONFIG={apiKey:'AIzaSyCtIdgHwfeL0MpHojM1-dszldL7OkayYgg',
+ authDomain:'kota-2e408.firebaseapp.com',
+ databaseURL:'https://kota-2e408-default-rtdb.asia-southeast1.firebasedatabase.app',
+ projectId:'kota-2e408',storageBucket:'kota-2e408.firebasestorage.app',
+ messagingSenderId:'956122651350',
+ appId:'1:956122651350:web:920e12560a05e914c70777'};
+function toast(t,ms){const el=$('toast');if(!el)return;el.textContent=t;el.style.display='block';
+ clearTimeout(el._t);el._t=setTimeout(()=>el.style.display='none',ms||3200);}
+function hashStr(s){let h=5381;for(let i=0;i<s.length;i++)h=((h<<5)+h+s.charCodeAt(i))>>>0;
+ return h.toString(16).toUpperCase().padStart(8,'0');}
+function playerTag(user,pin){
+ const u=String(user||S.user||'warga').replace(/^@/,'').toLowerCase();
+ return 'KM-'+hashStr(u+'|'+(pin||S.pin||''));}
+async function dbGet(path){
+ const r=await fetch(DB+'/kotaMibu/'+path+'.json');
+ if(!r.ok)throw new Error('db '+r.status);
+ return r.json();}
+async function dbPut(path,val){
+ const r=await fetch(DB+'/kotaMibu/'+path+'.json',
+  {method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(val)});
+ if(!r.ok)throw new Error('db '+r.status);
+ return r.json();}
+async function dbPost(path,val){
+ const r=await fetch(DB+'/kotaMibu/'+path+'.json',
+  {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(val)});
+ if(!r.ok)throw new Error('db '+r.status);
+ return r.json();}
+const started=()=>$('start')&&$('start').style.display==='none'&&S.user;
+
+/* ---------- presence online asli ---------- */
+const onlineAvatars={};let onlineCount=0,presenceTimer=0;
+const matCache={};
+function mat(c){if(!matCache[c])matCache[c]=new THREE.MeshLambertMaterial({color:c});return matCache[c];}
+function makeAvatar(name){
+ const g=new THREE.Group();
+ const cyl=(a,b,h,c,x,y,z)=>{const m=new THREE.Mesh(new THREE.CylinderGeometry(a,b,h,12),mat(c));
+  m.position.set(x,y,z);m.castShadow=true;g.add(m);return m;};
+ const sph=(r,c,x,y,z)=>{const m=new THREE.Mesh(new THREE.SphereGeometry(r,16,12),mat(c));
+  m.position.set(x,y,z);m.castShadow=true;g.add(m);return m;};
+ cyl(.3,.34,1.5,0x37474f,-.38,.75,0);cyl(.3,.34,1.5,0x37474f,.38,.75,0);
+ const torso=cyl(.92,1.08,1.9,0x26a69a,0,2.45,0);torso.scale.z=.8;
+ cyl(.27,.24,1.6,0x26a69a,-1.02,2.5,0);cyl(.27,.24,1.6,0x26a69a,1.02,2.5,0);
+ sph(1.02,0xf2c79b,0,4.25,0);
+ const hair=sph(1.06,0x263238,0,4.53,-.14);hair.scale.set(1,.72,1);
+ // nameplate username + penanda online
+ const cv=document.createElement('canvas');cv.width=640;cv.height=130;
+ const ctx=cv.getContext('2d');
+ ctx.fillStyle='rgba(27,94,32,.88)';ctx.beginPath();
+ if(ctx.roundRect)ctx.roundRect(8,8,624,114,32);else ctx.rect(8,8,624,114);ctx.fill();
+ ctx.fillStyle='#69f0ae';ctx.beginPath();ctx.arc(58,65,22,0,7);ctx.fill();
+ ctx.fillStyle='#fff';ctx.font='900 50px Arial';ctx.textAlign='center';ctx.textBaseline='middle';
+ let t=name;while(ctx.measureText(t).width>500&&t.length>4)t=t.slice(0,-1);
+ ctx.fillText(t,345,68);
+ const sp=new THREE.Sprite(new THREE.SpriteMaterial({
+  map:new THREE.CanvasTexture(cv),transparent:true}));
+ sp.scale.set(5.6,5.6*130/640,1);sp.position.y=6.3;g.add(sp);
+ scene.add(g);return g;}
+async function pushPresence(){
+ if(!started())return;
+ try{await dbPut('presence/'+playerTag(),
+  {name:String(S.user).slice(0,24),x:Math.round(P.pos.x*10)/10,
+   z:Math.round(P.pos.z*10)/10,at:Date.now()});}catch(e){}}
+async function pollPresence(){
+ if(!started())return;
+ try{
+  const all=await dbGet('presence')||{};
+  const now=Date.now(),me=playerTag();let count=0;
+  const seen=new Set();
+  Object.keys(all).forEach(tag=>{
+   const p=all[tag];
+   if(!p||typeof p.at!=='number'||now-p.at>=60000)return;
+   count++;
+   if(tag===me)return;
+   seen.add(tag);
+   if(!onlineAvatars[tag])
+    onlineAvatars[tag]={g:makeAvatar(String(p.name||'Warga')),tx:p.x,tz:p.z};
+   onlineAvatars[tag].tx=p.x;onlineAvatars[tag].tz=p.z;});
+  Object.keys(onlineAvatars).forEach(tag=>{
+   if(!seen.has(tag)){scene.remove(onlineAvatars[tag].g);delete onlineAvatars[tag];}});
+  onlineCount=count;
+ }catch(e){}}
+setInterval(()=>{pushPresence();pollPresence();},5000);
+
+/* ---------- chat global antar pemain ---------- */
+let globalChat=[],chatTab='global',lastSend=0,chatPollTimer=null;
+async function pollChat(){
+ try{
+  const r=await fetch(DB+'/kotaMibu/chat.json?orderBy=%22%24key%22&limitToLast=50');
+  if(!r.ok)throw new Error('db '+r.status);
+  const all=await r.json()||{};
+  globalChat=Object.keys(all).sort().map(k=>all[k])
+   .filter(m=>m&&typeof m.text==='string')
+   .map(m=>({name:String(m.name||'Warga').slice(0,24),
+             text:String(m.text).slice(0,200),at:+m.at||0}));
+  renderGlobalChat();
+ }catch(e){}}
+function renderGlobalChat(){
+ const el=$('globalChatLog');if(!el)return;
+ el.innerHTML=globalChat.length?globalChat.map(m=>{
+  const d=new Date(m.at);
+  const jam=isNaN(d)?'':String(d.getHours()).padStart(2,'0')+'.'+
+   String(d.getMinutes()).padStart(2,'0');
+  const mine=m.name===S.user;
+  return '<div class="chatmsg'+(mine?' me':'')+'"><b>'+esc(m.name)+
+   '</b> <small>'+jam+'</small><br>'+esc(m.text)+'</div>';}).join('')
+  :'<p style="color:#78909c">Belum ada pesan. Jadi yang pertama menyapa warga Kota Mibu!</p>';
+ el.scrollTop=el.scrollHeight;}
+window.sendGlobalChat=async function(){
+ const input=$('globalChatInput');if(!input)return;
+ const text=input.value.trim().slice(0,200);
+ if(!text)return;
+ const now=Date.now();
+ if(now-lastSend<2000){toast('💬 Pelan-pelan ya, jangan spam chat.');return;}
+ lastSend=now;input.value='';
+ try{
+  await dbPost('chat',{name:String(S.user||'Warga').slice(0,24),text,at:now});
+  await pollChat();
+ }catch(e){toast('💬 Pesan gagal terkirim, coba lagi ya.');}};
+function globalChatPanel(){
+ const sheet=$('sheet');if(!sheet)return;
+ sheet.innerHTML='<h2>💬 Chat Kota Mibu</h2>'+
+ '<div class="row">'+
+ '<button class="act blue" onclick="chatTabGlobal()">🌍 Global (pemain asli)</button>'+
+ '<button class="act grey" onclick="chatTabNPC()">🧑 Warga NPC</button></div>'+
+ '<p style="color:#607d8b;font-size:13px">Chat global antar pemain asli Kota Mibu. '+
+ 'Sopan ya, maks 200 karakter.</p>'+
+ '<div id="globalChatLog" style="max-height:44dvh;overflow:auto;display:flex;flex-direction:column;gap:7px;margin-top:10px"></div>'+
+ '<div class="searchrow"><input id="globalChatInput" type="text" maxlength="200" '+
+ 'placeholder="Tulis pesan buat warga…"><button class="act" style="flex:0 0 auto" '+
+ 'onclick="sendGlobalChat()">Kirim</button></div>'+
+ '<button class="close" onclick="closeModal()">Tutup</button>';
+ $('modal').style.display='flex';
+ const input=$('globalChatInput');
+ if(input)input.addEventListener('keydown',e=>{
+  if(e.key==='Enter')window.sendGlobalChat();});
+ renderGlobalChat();pollChat();
+ clearInterval(chatPollTimer);
+ chatPollTimer=setInterval(()=>{
+  if($('globalChatLog'))pollChat();else clearInterval(chatPollTimer);},4000);}
+const origChatPanel=window.chatPanel;
+window.chatTabGlobal=function(){chatTab='global';globalChatPanel();};
+window.chatTabNPC=function(){
+ chatTab='npc';
+ if(origChatPanel)origChatPanel();
+ const sheet=$('sheet');
+ if(sheet&&$('modal').style.display==='flex'){
+  const tabs=document.createElement('div');tabs.className='row';
+  tabs.innerHTML='<button class="act grey" onclick="chatTabGlobal()">🌍 Global (pemain asli)</button>'+
+   '<button class="act blue" onclick="chatTabNPC()">🧑 Warga NPC</button>';
+  const h=sheet.querySelector('h2');
+  if(h)h.after(tabs);}};
+window.chatPanel=function(){
+ if(chatTab==='npc')window.chatTabNPC();else globalChatPanel();};
+
+/* ---------- save sinkron ---------- */
+let lastPush=0;
+async function pushSave(force){
+ if(!started())return false;
+ const now=Date.now();
+ if(!force&&now-lastPush<20000)return false;
+ lastPush=now;S.savedAt=now;
+ try{
+  await dbPut('players/'+playerTag(),
+   {savedAt:now,data:JSON.stringify(S)});
+  try{localStorage.setItem('kotaMibuSaveV1',JSON.stringify(S));}catch(e){}
+  return true;
+ }catch(e){return false;}}
+async function pullSave(user,pin){
+ try{
+  const remote=await dbGet('players/'+playerTag(user,pin));
+  if(!remote||typeof remote.data!=='string')return null;
+  const data=JSON.parse(remote.data);
+  if(!data||typeof data!=='object')return null;
+  return{savedAt:+remote.savedAt||0,data};
+ }catch(e){return null;}}
+setInterval(()=>pushSave(false),20000);
+document.addEventListener('visibilitychange',()=>{
+ if(document.hidden)pushSave(true);});
+addEventListener('pagehide',()=>{pushSave(true);});
+/* tarik save server saat masuk Kartu Warga (perangkat baru / save lebih baru) */
+let startBypass=false;
+document.addEventListener('click',async e=>{
+ if(e.target.id!=='btnStart'||startBypass)return;
+ const user=$('inUser').value.trim(),pin=$('inPin').value.trim();
+ if(user.length<3||!/^\d{6}$/.test(pin))return; // validasi lama yang menangani
+ e.stopPropagation();e.preventDefault();
+ const remote=await pullSave(user,pin);
+ if(remote&&remote.savedAt>(S.savedAt||0)&&remote.data.user===user){
+  Object.assign(S,remote.data);
+  try{localStorage.setItem('kotaMibuSaveV1',JSON.stringify(S));}catch(err){}
+  toast('☁️ Progres Kota Mibu-mu dipulihkan dari save online.',3600);
+  // muat ulang agar semua visual (rumah/kavling) sesuai save yang ditarik
+  sessionStorage.setItem('kotaMibuPulled','1');
+  location.reload();return;}
+ startBypass=true;
+ $('btnStart').click();
+ setTimeout(()=>{startBypass=false;pushPresence();pollPresence();pollChat();},600);
+},true);
+if(sessionStorage.getItem('kotaMibuPulled')){
+ sessionStorage.removeItem('kotaMibuPulled');
+ setTimeout(()=>toast('☁️ Save online termuat. Masuk lagi pakai Kartu Warga yang sama ya.',4200),800);}
+
+/* ---------- login Google (aktif bila GOOGLE_CONFIG diisi) ---------- */
+(function googleUI(){
+ const card=document.querySelector('#start .card');
+ if(!card||$('btnGoogle'))return;
+ const b=document.createElement('button');
+ b.id='btnGoogle';b.className='go';
+ b.style.background=GOOGLE_CONFIG?'#ffffff':'#eceff1';
+ b.style.color='#37474f';b.style.boxShadow='0 4px 0 #b0bec5';
+ b.textContent=GOOGLE_CONFIG?'Masuk dengan Google':'Masuk dengan Google (segera)';
+ b.disabled=!GOOGLE_CONFIG;
+ const note=card.querySelector('.note');
+ if(note)card.insertBefore(b,note);else card.appendChild(b);
+ if(!GOOGLE_CONFIG)return;
+ let authReady=null;
+ function loadSDK(){
+  if(authReady)return authReady;
+  const load=src=>new Promise((res,rej)=>{
+   const sc=document.createElement('script');sc.src=src;sc.onload=res;sc.onerror=rej;
+   document.head.appendChild(sc);});
+  authReady=(async()=>{
+   if(!window.firebase){
+    await load('https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js');
+    await load('https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js');}
+   if(!firebase.apps.length)firebase.initializeApp(GOOGLE_CONFIG);
+   const auth=firebase.auth();
+   await auth.setPersistence(firebase.auth.Auth.Persistence.LOCAL);
+   return auth;})();
+  return authReady;}
+ function linkGoogle(user){
+  if(!user)return;
+  const name=(user.displayName||'Warga').slice(0,20);
+  S.googleUid=user.uid;S.googleName=name;
+  try{localStorage.setItem('kotaMibuSaveV1',JSON.stringify(S));}catch(e){}
+  const input=$('inUser');
+  if(input&&!S.started)input.value=name;
+  if(S.started){pushSave(true);
+   toast('✅ Akun Google terhubung ke Kartu Warga '+S.user+'. Progresmu aman.',4200);}
+  else toast('✅ Masuk sebagai '+name+'. Buat PIN Kartu Warga 6 digit buat lanjut ya.',4600);
+  b.textContent='✅ Terhubung: '+name;}
+ // cek sesi Google saat load (persisten lokal) + hasil redirect
+ loadSDK().then(async auth=>{
+  try{const redir=await auth.getRedirectResult();
+   if(redir&&redir.user)linkGoogle(redir.user);}catch(e){
+   if(e&&e.code==='auth/unauthorized-domain')
+    toast('Login Google: domain ini belum diizinkan. Tambahkan evanrempong-dev.github.io ke Authorized domains ya.',6000);}
+  auth.onAuthStateChanged(user=>{if(user)linkGoogle(user);});
+ }).catch(()=>{});
+ b.onclick=async()=>{
+  try{
+   const auth=await loadSDK();
+   const provider=new firebase.auth.GoogleAuthProvider();
+   try{
+    const cred=await auth.signInWithPopup(provider);
+    linkGoogle(cred.user);
+   }catch(e){
+    if(e&&(e.code==='auth/popup-blocked'||e.code==='auth/popup-closed-by-user'||
+           e.code==='auth/cancelled-popup-request')){
+     toast('Popup terhalang, lanjut masuk lewat halaman Google…',3600);
+     await auth.signInWithRedirect(provider);return;}
+    throw e;}
+  }catch(e){
+   if(e&&e.code==='auth/unauthorized-domain')
+    toast('Login Google: domain ini belum diizinkan. Tambahkan evanrempong-dev.github.io ke Authorized domains ya.',6000);
+   else toast('Login Google gagal, pakai Kartu Warga saja ya.');}};
+ window.__googleAuth={loadSDK,linkGoogle};
+})();
+
+/* ---------- HUD online asli + avatar bergerak ---------- */
+setInterval(()=>{
+ const hw=$('hudWarga');
+ if(hw&&started())
+  hw.textContent='🟢 '+Math.max(onlineCount,1)+' online • 🧑 14 NPC';
+},800);
+function animateOnline(){
+ requestAnimationFrame(animateOnline);
+ Object.values(onlineAvatars).forEach(a=>{
+  a.g.visible=P.zone==='luar';
+  const dx=a.tx-a.g.position.x,dz=a.tz-a.g.position.z;
+  a.g.position.x+=dx*.06;a.g.position.z+=dz*.06;
+  if(Math.hypot(dx,dz)>.2)a.g.rotation.y=Math.atan2(dx,dz);});
+}
+animateOnline();
+setTimeout(()=>{pushPresence();pollPresence();pollChat();},1500);
+G.online={playerTag,pushPresence,pollPresence,pollChat,pushSave,pullSave,
+ globalChatPanel,sendGlobalChat:window.sendGlobalChat,
+ get onlineCount(){return onlineCount;},
+ get chat(){return globalChat;},
+ get avatars(){return onlineAvatars;},
+ googleConfigured:!!GOOGLE_CONFIG};
+})();
+</script>
 </body></html>

@@ -2979,30 +2979,95 @@ if(btnRun){
  addEventListener('blur',()=>setRun(false));
 }
 
-/* ---------- 2) pitch kamera: drag vertikal naik-turun ----------
-   Akar masalah di HP: canvas belum touch-action:none, jadi drag vertikal
-   diambil gestur scroll/pull-refresh browser (pointercancel) sementara
-   drag horizontal lolos — kamera terasa cuma bisa kanan-kiri. Sekarang:
-   touch-action:none di canvas+HUD, area drag luas (canvas dan HUD
-   non-interaktif), preventDefault, dan drag dibatalkan rapi saat cubit. */
+/* ---------- 2) pitch kamera: tombol ⬆/⬇ + drag vertikal ----------
+   Drag saja ternyata masih tidak andal di HP asli (gestur browser /
+   overlay HUD bisa mengambil sentuhan vertikal), jadi sekarang ada
+   tombol kamera eksplisit di dekat tombol Lari: tahan ⬆ kamera naik
+   melihat dari atas, tahan ⬇ kamera turun hadap horizon, lepas berhenti.
+   Drag sentuh juga diganti memakai Touch Events langsung (bukan Pointer
+   Events) dengan sensitivitas besar, dan pitch diterapkan ke posisi +
+   lookAt kamera saat itu juga, bukan hanya mengubah angka. */
 let camPitch=Math.atan2(16-3.2,32); // sudut awal sama seperti sebelumnya
 const PITCH_MIN=-.10,PITCH_MAX=1.05; // kamera rendah hadap horizon .. dari atas
-let camDrag=null;
+let camDrag=null,camTouch=null,camBtnDir=0,camBtnLast=0;
 G.renderer.domElement.style.touchAction='none';
-function camDragTarget(e){
+function clampPitch(v){return Math.max(PITCH_MIN,Math.min(PITCH_MAX,v));}
+function applyCamPitch(){
+ const tourOn=G.upgrade&&G.upgrade.tour;
+ if(tourOn||(G.kavling&&G.kavling.mode)||$('start').style.display!=='none')return;
+ const dx=camera.position.x-P.pos.x,dz=camera.position.z-P.pos.z;
+ const dist=Math.hypot(dx,dz);
+ if(dist<=1||!G.setCam)return;
+ const yaw=Math.atan2(dx,dz);
+ const camH=Math.max(1.8,3.2+Math.tan(camPitch)*dist);
+ G.setCam(yaw,undefined,camH);
+ camera.position.y=camH;
+ camera.lookAt(P.pos.x,3.2,P.pos.z);
+}
+function setCamPitch(v){camPitch=clampPitch(v);applyCamPitch();}
+
+/* tombol kamera eksplisit, nempel di kolom tombol kanan dekat Lari */
+let btnCamUp=null,btnCamDown=null;
+(function addCamButtons(){
+ const btns=$('btns');if(!btns||$('camBtns'))return;
+ const st=document.createElement('style');
+ st.textContent=
+  '#camBtns{display:flex;flex-direction:column;align-items:center;gap:3px;pointer-events:auto}'+
+  '#camBtns .camlabel{font-size:10px;font-weight:900;letter-spacing:1px;text-shadow:0 1px 3px #000}'+
+  '#camBtns .camrow{display:flex;gap:8px}'+
+  '.cambtn{width:54px;height:54px;border-radius:50%;border:3px solid #fff9;'+
+  'background:rgba(24,32,28,.85);color:#fff;font-size:25px;font-weight:900;'+
+  'box-shadow:0 4px 14px #0006;touch-action:none;user-select:none;-webkit-user-select:none}'+
+  '.cambtn.on{background:#1e88e5;transform:scale(.92)}';
+ document.head.appendChild(st);
+ const wrap=document.createElement('div');wrap.id='camBtns';
+ wrap.innerHTML='<div class="camlabel">📷 KAMERA</div><div class="camrow">'+
+  '<button type="button" class="cambtn" id="btnCamUp" aria-label="Kamera naik" title="Tahan: kamera naik">⬆</button>'+
+  '<button type="button" class="cambtn" id="btnCamDown" aria-label="Kamera turun" title="Tahan: kamera turun">⬇</button></div>';
+ btns.insertBefore(wrap,$('btnAct'));
+ btnCamUp=$('btnCamUp');btnCamDown=$('btnCamDown');
+ function bind(btn,dir){
+  let pid=null;
+  const start=e=>{
+   e.preventDefault();e.stopPropagation();
+   pid=e.pointerId;
+   try{btn.setPointerCapture(pid);}catch(_){}
+   camBtnDir=dir;camBtnLast=performance.now();
+   btn.classList.add('on');
+   setCamPitch(camPitch+dir*.14); // sekali tap pun langsung terasa
+  };
+  const end=e=>{
+   if(pid!==null&&e.pointerId!==undefined&&e.pointerId!==pid)return;
+   pid=null;btn.classList.remove('on');
+   if(camBtnDir===dir)camBtnDir=0;
+  };
+  btn.addEventListener('pointerdown',start);
+  ['pointerup','pointercancel','pointerleave','lostpointercapture'].forEach(ev=>
+   btn.addEventListener(ev,end));
+  btn.addEventListener('contextmenu',e=>e.preventDefault());
+  btn.addEventListener('click',e=>{e.preventDefault();e.stopPropagation();});
+ }
+ bind(btnCamUp,1);bind(btnCamDown,-1);
+ addEventListener('blur',()=>{camBtnDir=0;
+  if(btnCamUp)btnCamUp.classList.remove('on');
+  if(btnCamDown)btnCamDown.classList.remove('on');});
+})();
+
+function camDragTarget(t){
  if(G.kavling&&G.kavling.mode)return false;
  if($('start').style.display!=='none')return false;
  if($('modal').style.display==='flex')return false;
- const t=e.target;
  if(t===G.renderer.domElement)return true;
  if(!t||!t.closest)return false;
- // joystick, tombol, minimap, panel: bukan area kamera
+ // joystick, tombol (termasuk tombol kamera), minimap, panel: bukan drag
  if(t.closest('#joy,#btns,#sideBtns,#minimapWrap,#tourBar,#kavlingBar,button,input,select,textarea,a'))return false;
  return !!t.closest('#hud'); // topbar/pill/prompt/toast tetap bisa buat drag
 }
+/* mouse / pen: Pointer Events */
 addEventListener('pointerdown',e=>{
- if(camDrag){camDrag=null;return;} // jari kedua = cubit zoom, bukan pitch
- if(!camDragTarget(e))return;
+ if(e.pointerType==='touch')return; // sentuh ditangani Touch Events di bawah
+ if(camDrag){camDrag=null;return;}
+ if(!camDragTarget(e.target))return;
  camDrag={y:e.clientY,pitch:camPitch,id:e.pointerId};
  if(e.cancelable)e.preventDefault();
 },true);
@@ -3011,15 +3076,34 @@ addEventListener('pointermove',e=>{
  if(G.kavling&&G.kavling.mode){camDrag=null;return;}
  if(e.cancelable)e.preventDefault();
  // seret ke atas = kamera naik (melihat dari atas), ke bawah = kamera turun
- camPitch=Math.max(PITCH_MIN,Math.min(PITCH_MAX,
-  camDrag.pitch-(e.clientY-camDrag.y)*.0065));
+ setCamPitch(camDrag.pitch-(e.clientY-camDrag.y)*.011);
 },true);
 ['pointerup','pointercancel'].forEach(ev=>
  addEventListener(ev,e=>{if(camDrag&&e.pointerId===camDrag.id)camDrag=null;},true));
-// cegah scroll/pull-refresh mengambil drag vertikal satu jari di dunia
-addEventListener('touchmove',e=>{
- if(camDrag&&e.touches.length===1&&e.cancelable)e.preventDefault();
+/* sentuh HP: Touch Events langsung, sensitivitas besar */
+addEventListener('touchstart',e=>{
+ if(camTouch){camTouch=null;return;} // jari kedua = cubit zoom, bukan pitch
+ const t=e.changedTouches&&e.changedTouches[0];if(!t)return;
+ if(!camDragTarget(e.target))return;
+ camTouch={id:t.identifier,y:t.clientY,pitch:camPitch};
+ if(e.cancelable)e.preventDefault();
 },{capture:true,passive:false});
+addEventListener('touchmove',e=>{
+ if(!camTouch)return;
+ if(G.kavling&&G.kavling.mode){camTouch=null;return;}
+ let t=null;
+ for(let i=0;i<e.changedTouches.length;i++)
+  if(e.changedTouches[i].identifier===camTouch.id)t=e.changedTouches[i];
+ if(!t)return;
+ if(e.cancelable)e.preventDefault();
+ setCamPitch(camTouch.pitch-(t.clientY-camTouch.y)*.011);
+},{capture:true,passive:false});
+['touchend','touchcancel'].forEach(ev=>
+ addEventListener(ev,e=>{
+  if(!camTouch)return;
+  for(let i=0;i<e.changedTouches.length;i++)
+   if(e.changedTouches[i].identifier===camTouch.id)camTouch=null;
+ },{capture:true,passive:false}));
 
 /* ---------- 3) warga NPC: diam di tempat, jujur bukan online ---------- */
 const citizens=(G.upgrade&&G.upgrade.citizens)||[];
@@ -3067,7 +3151,7 @@ const DIALOGS={
   choices:[['Cara lari gimana?','Tahan tombol 🏃 Lari sambil gerakkan analog. Di keyboard tahan Shift. Lepas ya jalan lagi.'],
            ['Makasih infonya','Sama-sama, selamat istirahat!']]},
  'Mbak Ani':{lines:['Aku suka duduk di bangku alun-alun. Dari sini kelihatan semua bangunan kota.',
-   'Kamera bisa kamu seret ke kanan-kiri buat memutar, dan ke atas-bawah buat naik-turun sudutnya. Cubit buat zoom.'],
+   'Kamera bisa kamu seret ke kanan-kiri buat memutar. Buat naik-turun sudutnya, tahan tombol ⬆ atau ⬇ di kanan bawah, dekat tombol Lari. Cubit buat zoom.'],
   choices:[['Kotanya masih kecil ya','Baru Episode 2! Bangunan berikutnya dari komen warga. Kamu sudah komen belum?'],
            ['Santai banget di sini','Iya, Kota Mibu memang kota santai.']]},
  'Mas Rudi':{lines:['Halo! Aku Mas Rudi. Dulu tanah ini kosong melompong, sekarang ada balai kota segala.',
@@ -3190,16 +3274,15 @@ function animateFix(){
    c.plate.visible=P.zone==='luar';}
   if(c.bubble)c.bubble.position.set(h.x,kid?6.1:8.35,h.z);
  });
- // pitch kamera (di luar mode kavling & tur)
- const tourOn=G.upgrade&&G.upgrade.tour;
- if(!tourOn&&!(G.kavling&&G.kavling.mode)&&$('start').style.display==='none'){
-  const dx=camera.position.x-P.pos.x,dz=camera.position.z-P.pos.z;
-  const dist=Math.hypot(dx,dz);
-  if(dist>1&&G.setCam){
-   const yaw=Math.atan2(dx,dz);
-   const camH=Math.max(1.8,3.2+Math.tan(camPitch)*dist);
-   G.setCam(yaw,undefined,camH);}
+ // pitch kamera: tombol ⬆/⬇ ditahan + terapkan tiap frame
+ // (di luar mode kavling & tur)
+ const nowMs=performance.now();
+ if(camBtnDir&&$('modal').style.display!=='flex'){
+  const dtB=Math.min(.25,(nowMs-(camBtnLast||nowMs))/1000);
+  setCamPitch(camPitch+camBtnDir*dtB*1.05); // ±60°/detik, jelas terasa
  }
+ camBtnLast=nowMs;
+ applyCamPitch();
  // prompt ngobrol
  const c=nearestNPC();
  if(c&&$('modal').style.display!=='flex'&&$('start').style.display==='none'){
@@ -3210,7 +3293,9 @@ function animateFix(){
 animateFix();
 G.fixes={get runHold(){return runHold;},setRun,
  get camPitch(){return camPitch;},
- setPitch(v){camPitch=Math.max(PITCH_MIN,Math.min(PITCH_MAX,v));},
+ get camBtnDir(){return camBtnDir;},
+ setPitch(v){setCamPitch(v);},
+ btnCamUp,btnCamDown,
  nearestNPC,talkNPC,warga:wargaData,HOMES,DIALOGS};
 })();
 </script>

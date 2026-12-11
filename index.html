@@ -5,8 +5,9 @@
 <meta property="og:description" content="Kota Mibu resmi! Balai kota, Pak Misop, GOR Badminton, dan kedai bakso menunggumu. Bangun rumahmu dari bahan yang kamu kumpulkan.">
 <style>
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
-html,body{margin:0;height:100%;overflow:hidden;font-family:system-ui,Arial,sans-serif;background:#87ceeb;touch-action:none}
-canvas{display:block}
+html,body{margin:0;height:100%;overflow:hidden;font-family:system-ui,Arial,sans-serif;background:#87ceeb;touch-action:none;overscroll-behavior:none}
+canvas{display:block;touch-action:none}
+#joy,#btns,.sidebtn,#minimapWrap{touch-action:none}
 #hud{position:fixed;inset:0;pointer-events:none;z-index:10;color:#fff}
 .pill{background:rgba(24,32,28,.72);border:2px solid rgba(255,255,255,.25);border-radius:999px;padding:6px 12px;font-weight:800;font-size:13px;backdrop-filter:blur(3px)}
 #topbar{position:absolute;top:calc(8px + env(safe-area-inset-top));left:8px;right:8px;display:flex;gap:6px;flex-wrap:wrap;align-items:center}
@@ -643,7 +644,11 @@ function animate(){
  P.moving=mag>.15&&!modalOpen&&$('start').style.display==='none';
  if(P.moving){
   const run=(keys['shift']||runToggle)&&S.energy>1;
-  const speed=run?5:1.6; // 1 unit = 1 meter: jalan/lari realistis
+  // Skala 1:1 itu luas/koordinat/jarak dunia, bukan kecepatan gerak:
+  // karakter dibuat cepat & enak dimainkan. Analog proporsional:
+  // dorong sedikit = pelan, dorong penuh = kecepatan penuh.
+  const analog=Math.max(0,Math.min(1,(mag-.12)/.88));
+  const speed=(run?16:7)*(.3+.7*analog);
   const sin=Math.sin(camYaw),cos=Math.cos(camYaw);
   // maju = menjauhi kamera
   let dx=(ix*cos+iy*sin),dz=(-ix*sin+iy*cos);
@@ -651,8 +656,8 @@ function animate(){
   const nx=P.pos.x+dx*speed*dt,nz=P.pos.z+dz*speed*dt;
   const c=collide(nx,nz);P.pos.x=c.x;P.pos.z=c.z;
   P.face=Math.atan2(dx,dz);
-  P.walkPhase+=dt*(run?13:9);
-  if(run){S.energy=Math.max(0,S.energy-dt*1.6);updateHUD();}
+  P.walkPhase+=dt*(4+speed*1.15); // ayunan kaki mengikuti kecepatan
+  if(run){S.energy=Math.max(0,S.energy-dt*.9);updateHUD();}
  }
  if(player){
   player.position.copy(P.pos);
@@ -1156,18 +1161,20 @@ function makeCitizen(o){
  box(.72,.34,1.05,0xffffff,-.38,.17,.18,g);box(.72,.34,1.05,0xffffff,.38,.17,.18,g);
  const torso=cyl(.92,1.08,1.9,o.shirt,0,2.45,0,g);torso.scale.z=.8;
  const armL=new THREE.Group();armL.position.set(-1.02,3.2,0);g.add(armL);
+ sph(.36,o.shirt,0,0,0,armL);
  cyl(.27,.24,1.6,o.shirt,0,-.7,0,armL);sph(.3,o.skin,0,-1.6,0,armL);
  const armR=new THREE.Group();armR.position.set(1.02,3.2,0);g.add(armR);
+ sph(.36,o.shirt,0,0,0,armR);
  cyl(.27,.24,1.6,o.shirt,0,-.7,0,armR);sph(.3,o.skin,0,-1.6,0,armR);
  const head=new THREE.Group();head.position.set(0,4.25,0);g.add(head);
  sph(1.02,o.skin,0,0,0,head);
- const hair=sph(1.06,o.hair,0,.28,-.14,head);hair.scale.set(1,.72,1);
- sph(.1,0x111111,-.38,.05,.96,head);sph(.1,0x111111,.38,.05,.96,head);
- const mouth=sph(.2,0x7b1f1f,0,-.42,.94,head);mouth.scale.set(1,.6,.4);
- sph(.2,0xf8a5a5,-.62,-.3,.82,head).scale.set(1,.7,.4);
- sph(.2,0xf8a5a5,.62,-.3,.82,head).scale.set(1,.7,.4);
- if(o.hijab){const hj=sph(1.18,o.hijab,0,.16,-.18,head);hj.scale.set(1,1.08,1);
-  cyl(.95,1.25,1.1,o.hijab,0,-1.05,-.1,head);}
+ const hair=sph(1.04,o.hair,0,.34,-.26,head);hair.scale.set(.98,.66,.92);
+ sph(.1,0x111111,-.38,.05,.97,head);sph(.1,0x111111,.38,.05,.97,head);
+ const mouth=sph(.17,0x7b1f1f,0,-.42,.95,head);mouth.scale.set(1.15,.5,.35);
+ sph(.18,0xf8a5a5,-.62,-.3,.84,head).scale.set(1,.65,.35);
+ sph(.18,0xf8a5a5,.62,-.3,.84,head).scale.set(1,.65,.35);
+ if(o.hijab){const hj=sph(1.16,o.hijab,0,.14,-.42,head);hj.scale.set(1.04,1.1,.9);
+  cyl(.92,1.22,1.05,o.hijab,0,-1.02,-.22,head);}
  else if(o.hat!==null&&o.hat!==undefined){cyl(1.18,1.18,.16,o.hat,0,.78,0,head);cyl(.78,.85,.62,o.hat,0,1.05,0,head);}
  g.userData={armL,armR,legL,legR};
  return g;}
@@ -1605,11 +1612,11 @@ function animate2(){
   c.bubbleT-=dt;
   if(c.bubbleT<=0&&!c.bubble&&P.zone==='luar'){
    c.bubble=textSprite(CHATTER[Math.floor(Math.random()*CHATTER.length)],
-    'rgba(255,255,255,.95)','#37474f',5.6,46);
-   c.bubble.position.set(p.position.x,7.9,p.position.z);scene.add(c.bubble);
+    'rgba(255,255,255,.95)','#37474f',4.3,46);
+   c.bubble.position.set(p.position.x,8.35,p.position.z);scene.add(c.bubble);
    c.bubbleT=3.6;}
   else if(c.bubble){
-   c.bubble.position.set(p.position.x,7.9+p.position.y,p.position.z);
+   c.bubble.position.set(p.position.x,8.35,p.position.z);
    if(c.bubbleT<=0){scene.remove(c.bubble);c.bubble=null;c.bubbleT=14+Math.random()*30;}}
  });
  // hewan
@@ -2020,10 +2027,11 @@ G.world={FAR_PLACES,forestNodes,chunks,get farGuide(){return farGuide;}};
 <script>
 'use strict';
 /* ===== Bumi persis, skala 1:1 =====
-   1 unit game = 1 meter asli. Kota Mibu di Indonesia (6,20°LS 106,80°BT).
-   Posisi pemain dikonversi ke lintang/bujur asli; kecepatan jalan/lari
-   realistis; laut menghalangi jalan kaki (wajib kapal, blueprint misi
-   rahasia). Dunia dimuat per potongan (chunk) di sekitar pemain. */
+   1 unit game = 1 meter asli untuk luas/koordinat/jarak dunia.
+   Kota Mibu di Indonesia (6,20°LS 106,80°BT). Posisi pemain dikonversi
+   ke lintang/bujur asli; kecepatan gerak karakter dibuat cepat & enak
+   dimainkan (bukan bagian dari skala 1:1); laut menghalangi jalan kaki
+   (wajib kapal, blueprint misi rahasia). Dunia dimuat per potongan. */
 (function(){
 const G=window.__game; if(!G)return;
 const S=G.S,P=G.P,scene=G.scene;
@@ -2047,12 +2055,14 @@ function fmtDist(km){
  if(km<100)return km.toFixed(1).replace('.',',')+' km';
  return Math.round(km).toLocaleString('id-ID')+' km';}
 function fmtWalkTime(km){
- const hours=km/5; // jalan kaki realistis 5 km/jam
- if(hours<1)return Math.max(1,Math.round(hours*60))+' menit jalan kaki';
- if(hours<24)return hours.toFixed(1).replace('.',',')+' jam jalan kaki';
+ // perkiraan memakai kecepatan jalan di game (7 m/detik = 25,2 km/jam),
+ // bukan kecepatan manusia asli; jaraknya tetap jarak bumi 1:1.
+ const hours=km/25.2;
+ if(hours<1)return '±'+Math.max(1,Math.round(hours*60))+' menit jalan (kecepatan game)';
+ if(hours<24)return '±'+hours.toFixed(1).replace('.',',')+' jam jalan (kecepatan game)';
  const days=hours/8; // 8 jam jalan per hari
- if(days<365)return Math.round(days)+' hari perjalanan jalan kaki';
- return (days/365).toFixed(1).replace('.',',')+' tahun perjalanan jalan kaki';}
+ if(days<365)return '±'+Math.round(days)+' hari perjalanan (kecepatan game)';
+ return '±'+(days/365).toFixed(1).replace('.',',')+' tahun perjalanan (kecepatan game)';}
 /* sembunyikan label sprite lama yang besar (papan nama baru sudah ada) */
 scene.traverse(o=>{if(o.isSprite&&o.scale.x>=7.5)o.visible=false;});
 /* pill koordinat di HUD */
@@ -2174,15 +2184,15 @@ function earthPanel(){
    (km<0.05?'di sini':fmtDist(km)+' • '+fmtWalkTime(km))+'</span></div>';}).join('');
  $('sheet').innerHTML='<h2>🌍 Peta Bumi — Skala 1:1</h2>'+
  '<p style="color:#607d8b;font-size:13.5px">Dunia ini berbentuk bumi persis dan sebesar bumi juga: <b>1 unit game = 1 meter asli</b>. '+
- 'Kota Mibu ada di Indonesia. Jalan antar kota/negara memakan waktu asli sesuai jaraknya, melintas laut wajib kapal. '+
+ 'Kota Mibu ada di Indonesia. Jarak antar kota/negara adalah jarak bumi asli, melintas laut wajib kapal. '+
  'Wilayah dimuat per potongan di sekitarmu, jadi HP tetap ringan.</p>'+
  '<canvas id="earthMap" width="720" height="460" style="width:100%;border-radius:16px;background:#2fa8d8"></canvas>'+
  '<div class="row"><button class="act blue" onclick="earthZoomIn()">🔍 Zoom Masuk</button>'+
  '<button class="act grey" onclick="earthZoomOut()">🔎 Zoom Keluar</button></div>'+
  '<div class="stat"><span>📍 Koordinatmu</span><span>'+fmtCoord(me)+'</span></div>'+
  '<div class="stat"><span>🧩 Potongan wilayah (chunk)</span><span>'+chunkX+', '+chunkZ+' (100×100 m)</span></div>'+
- '<div class="stat"><span>🚶 Kecepatan</span><span>jalan ±5 km/jam • lari ±18 km/jam</span></div>'+
- '<h3 style="margin:14px 0 2px">Jarak & waktu tempuh asli</h3>'+rows+
+ '<div class="stat"><span>🚶 Kecepatan gerak (game)</span><span>jalan ±7 m/detik • lari ±16 m/detik</span></div>'+
+ '<h3 style="margin:14px 0 2px">Jarak asli & perkiraan waktu tempuh di game</h3>'+rows+
  '<button class="close" onclick="hpPanel()">⬅ Kembali ke HP Warga</button>';
  $('modal').style.display='flex';
  drawEarthMap();}
@@ -2969,43 +2979,66 @@ if(btnRun){
  addEventListener('blur',()=>setRun(false));
 }
 
-/* ---------- 2) pitch kamera: drag vertikal naik-turun ---------- */
+/* ---------- 2) pitch kamera: drag vertikal naik-turun ----------
+   Akar masalah di HP: canvas belum touch-action:none, jadi drag vertikal
+   diambil gestur scroll/pull-refresh browser (pointercancel) sementara
+   drag horizontal lolos — kamera terasa cuma bisa kanan-kiri. Sekarang:
+   touch-action:none di canvas+HUD, area drag luas (canvas dan HUD
+   non-interaktif), preventDefault, dan drag dibatalkan rapi saat cubit. */
 let camPitch=Math.atan2(16-3.2,32); // sudut awal sama seperti sebelumnya
-const PITCH_MIN=.12,PITCH_MAX=.95;  // ~7°..54°, tidak tembus tanah
+const PITCH_MIN=-.10,PITCH_MAX=1.05; // kamera rendah hadap horizon .. dari atas
 let camDrag=null;
+G.renderer.domElement.style.touchAction='none';
+function camDragTarget(e){
+ if(G.kavling&&G.kavling.mode)return false;
+ if($('start').style.display!=='none')return false;
+ if($('modal').style.display==='flex')return false;
+ const t=e.target;
+ if(t===G.renderer.domElement)return true;
+ if(!t||!t.closest)return false;
+ // joystick, tombol, minimap, panel: bukan area kamera
+ if(t.closest('#joy,#btns,#sideBtns,#minimapWrap,#tourBar,#kavlingBar,button,input,select,textarea,a'))return false;
+ return !!t.closest('#hud'); // topbar/pill/prompt/toast tetap bisa buat drag
+}
 addEventListener('pointerdown',e=>{
- if(e.target!==G.renderer.domElement)return;
- if(G.kavling&&G.kavling.mode)return;
+ if(camDrag){camDrag=null;return;} // jari kedua = cubit zoom, bukan pitch
+ if(!camDragTarget(e))return;
  camDrag={y:e.clientY,pitch:camPitch,id:e.pointerId};
+ if(e.cancelable)e.preventDefault();
 },true);
 addEventListener('pointermove',e=>{
  if(!camDrag||e.pointerId!==camDrag.id)return;
- if(G.kavling&&G.kavling.mode)return;
+ if(G.kavling&&G.kavling.mode){camDrag=null;return;}
+ if(e.cancelable)e.preventDefault();
  // seret ke atas = kamera naik (melihat dari atas), ke bawah = kamera turun
  camPitch=Math.max(PITCH_MIN,Math.min(PITCH_MAX,
-  camDrag.pitch-(e.clientY-camDrag.y)*.005));
+  camDrag.pitch-(e.clientY-camDrag.y)*.0065));
 },true);
 ['pointerup','pointercancel'].forEach(ev=>
  addEventListener(ev,e=>{if(camDrag&&e.pointerId===camDrag.id)camDrag=null;},true));
+// cegah scroll/pull-refresh mengambil drag vertikal satu jari di dunia
+addEventListener('touchmove',e=>{
+ if(camDrag&&e.touches.length===1&&e.cancelable)e.preventDefault();
+},{capture:true,passive:false});
 
 /* ---------- 3) warga NPC: diam di tempat, jujur bukan online ---------- */
 const citizens=(G.upgrade&&G.upgrade.citizens)||[];
 /* titik diam tiap NPC: depan bangunan, alun-alun, bangku, dermaga, pantai */
 const HOMES=[
- {x:-8,z:-14,face:0,role:'depan Balai Kota'},        // Bu Sari
- {x:8,z:-14,face:0,role:'depan Balai Kota'},         // Pak Budi
- {x:20,z:23.5,face:Math.PI,role:'depan Kedai Bakso'},// Mbak Rina
+ {x:-8,z:-14,face:.52,role:'depan Balai Kota'},        // Bu Sari
+ {x:8,z:-14,face:-.52,role:'depan Balai Kota'},         // Pak Budi
+ {x:20,z:23.5,face:0,role:'depan Kedai Bakso'},// Mbak Rina
  {x:17,z:-7,face:0,role:'depan GOR Badminton'},      // Mas Dedi
- {x:168,z:12,face:Math.PI/2,role:'Pantai Timur'},    // Bu Tini
+ {x:168,z:12,face:-Math.PI/2,role:'Pantai Timur'},    // Bu Tini
  {x:-16,z:-8,face:0,role:'depan Penginapan'},        // Pak Joko
- {x:-8.5,z:-6.2,face:Math.PI/4,role:'bangku alun-alun'}, // Mbak Ani
- {x:8.5,z:10.2,face:-Math.PI*3/4,role:'bangku alun-alun'},// Mas Rudi
- {x:6,z:8,face:-Math.PI/2,role:'alun-alun'},         // Dek Lala
- {x:-6,z:-8,face:Math.PI/2,role:'alun-alun'},        // Pak Haji Umar
- {x:-18,z:22.5,face:Math.PI,role:'depan Rumah MC'},  // Bu Wati
- {x:-30,z:-26,face:.6,role:'tepi hutan'},            // Mas Fajar
+ {x:-8.5,z:-6.2,face:.94,role:'bangku alun-alun'}, // Mbak Ani
+ {x:8.5,z:10.2,face:-2.45,role:'bangku alun-alun'},// Mas Rudi
+ {x:6,z:8,face:-2.5,role:'alun-alun'},         // Dek Lala
+ {x:-6,z:-8,face:.64,role:'alun-alun'},        // Pak Haji Umar
+ {x:-18,z:22.5,face:0,role:'depan Rumah MC'},  // Bu Wati
+ {x:-30,z:-26,face:.86,role:'tepi hutan'},            // Mas Fajar
  {x:35,z:7,face:-Math.PI/2,role:'jembatan sungai'},  // Mbak Sinta
- {x:196,z:52,face:Math.PI/2,role:'dermaga pantai'},  // Pak Darto
+ {x:196,z:52,face:-Math.PI/2,role:'dermaga pantai'},  // Pak Darto
 ];
 const DIALOGS={
  'Bu Sari':{lines:['Halo, warga baru! Aku Bu Sari. Balai kota di belakangku ini rumah Pak Misop, walikota pertama kita.',
@@ -3136,25 +3169,26 @@ if(btnsEl)btnsEl.addEventListener('click',e=>{
 addEventListener('keydown',e=>{
  if(e.key.toLowerCase()==='e')tryTalk(e);},true);
 
-/* ---------- loop: NPC diam idle + pitch kamera ---------- */
-const clockF=new THREE.Clock();
+/* ---------- loop: NPC diam tegak + pitch kamera ----------
+   Dulu idle memakai clockF.elapsedTime tanpa getDelta() sehingga waktu
+   membeku: tiap NPC terkunci di offset acak (ada yang tenggelam di tanah,
+   miring, lengan terangkat) dan loop warga lama ikut melawan. Sekarang
+   NPC berdiri tegak persis di titiknya, tanpa goyang sama sekali. */
 function animateFix(){
  requestAnimationFrame(animateFix);
- const t=clockF.elapsedTime;
- // NPC manusia diam di titiknya, idle halus saja
  citizens.forEach((c,i)=>{
   const h=c.home;if(!h)return;
   c.target=null;c.wait=1e9;
-  c.p.position.x=h.x;c.p.position.z=h.z;
-  c.p.position.y=Math.sin(t*1.8+i*1.7)*.045; // napas halus
-  c.p.rotation.y=h.face+Math.sin(t*.6+i*2.3)*.07; // goyang kecil
+  const kid=c.name==='Dek Lala';
+  if(kid)c.p.scale.setScalar(.74);
+  c.p.position.set(h.x,0,h.z);
+  c.p.rotation.set(0,h.face,0);
   const u=c.p.userData;
-  if(u){const sw=Math.sin(t*1.8+i*1.7)*.07;
-   u.armL.rotation.x=sw;u.armR.rotation.x=-sw;
+  if(u){u.armL.rotation.x=0;u.armR.rotation.x=0;
    u.legL.rotation.x=0;u.legR.rotation.x=0;}
-  if(c.plate){c.plate.position.set(h.x,6.15+c.p.position.y,h.z);
+  if(c.plate){c.plate.position.set(h.x,kid?4.85:6.15,h.z);
    c.plate.visible=P.zone==='luar';}
-  if(c.bubble)c.bubble.position.set(h.x,7.9+c.p.position.y,h.z);
+  if(c.bubble)c.bubble.position.set(h.x,kid?6.1:8.35,h.z);
  });
  // pitch kamera (di luar mode kavling & tur)
  const tourOn=G.upgrade&&G.upgrade.tour;
@@ -3163,7 +3197,7 @@ function animateFix(){
   const dist=Math.hypot(dx,dz);
   if(dist>1&&G.setCam){
    const yaw=Math.atan2(dx,dz);
-   const camH=Math.max(4.5,3.2+Math.tan(camPitch)*dist);
+   const camH=Math.max(1.8,3.2+Math.tan(camPitch)*dist);
    G.setCam(yaw,undefined,camH);}
  }
  // prompt ngobrol
